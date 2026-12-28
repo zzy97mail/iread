@@ -1,0 +1,29 @@
+# Normalize line endings inside the repository; check out native on Windows.
+* text=auto
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.pfb binary
+*.bcmap binary
+*.pdf binary
+*.epub binary
+*.cbz binary
+*.fbz binary
+*.zip binary
+*.gz binary
+*.wasm binary
+
+# Third-party code copied into the repo (not our source for language stats)
+web/public/foliate/** linguist-vendored=true
+vendor/foliate-js/** linguist-vendored=true

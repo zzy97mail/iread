@@ -1,0 +1,233 @@
+import { getDeviceId } from './util';
+import type { UserInfo } from '../types';
+
+const TOKEN_KEY = 'iread.token';
+const SESSION_KEY = 'iread.offline-user';
+
+export function rememberAccount(user: UserInfo) {
+  if (user.mustChangePassword) sessionStorage.removeItem(SESSION_KEY);
+  else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user, expires: Date.now() + 86400000 }));
+}
+
+export function offlineAccount(): UserInfo | null {
+  if (!getToken()) return null;
+  try {
+    const { user, expires } = JSON.parse(sessionStorage.getItem(SESSION_KEY) || '{}');
+    if (expires > Date.now() && Number.isSafeInteger(user?.id) && user.id > 0 && !user.mustChangePassword) {
+      return { ...user, isAdmin: false };
+    }
+  } catch { /* Invalid or missing session snapshot. */ }
+  return null;
+}
+
+export function getToken(): string {
+  return sessionStorage.getItem(TOKEN_KEY) || '';
+}
+export function setToken(token: string) {
+  sessionStorage.removeItem(SESSION_KEY);
+  if (token) sessionStorage.setItem(TOKEN_KEY, token);
+  else sessionStorage.removeItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseError(res: Response): Promise<ApiError> {
+  let code = 'error';
+  let message = `请求失败 (${res.status})`;
+  try {
+    const data = await res.json();
+    code = data.error || code;
+    message = data.message || message;
+  } catch {
+    /* ignore */
+  }
+  return new ApiError(res.status, code, message);
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  headers.set('X-Device-Id', getDeviceId());
+  headers.set('X-Device-Platform', detectPlatform());
+  headers.set('X-Device-Name', detectDeviceName());
+  let res: Response;
+  try {
+    res = await fetch('/api' + path, { signal: AbortSignal.timeout(30000), ...init, headers });
+  } catch {
+    throw new ApiError(0, 'network', '无法连接服务器，请检查网络或服务器地址');
+  }
+  if (!res.ok) throw await parseError(res);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export function detectPlatform(): string {
+  return /Android/i.test(navigator.userAgent) ? 'android' : /Linux/i.test(navigator.userAgent) ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : 'web';
+}
+export function detectDeviceName(): string {
+  const ua = navigator.userAgent;
+  const m = ua.match(/Android[^;]*;\s*([^)]+?)(?:\s+Build|\))/i);
+  if (m) return m[1].trim().slice(0, 40);
+  return detectPlatform() + '-' + (navigator.platform || 'web');
+}
+
+// ---------- auth ----------
+export interface AuthResult {
+  token: string;
+  user: import('../types').UserInfo;
+}
+
+export function login(username: string, password: string) {
+  return request<AuthResult>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, deviceId: getDeviceId(), deviceName: detectDeviceName(), platform: detectPlatform() }),
+  });
+}
+
+export function register(username: string, password: string) {
+  return request<AuthResult>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, deviceId: getDeviceId(), deviceName: detectDeviceName(), platform: detectPlatform() }),
+  });
+}
+
+export function logout() {
+  return request<{ ok: boolean }>('/auth/logout', { method: 'POST' });
+}
+
+export function fetchMe() {
+  return request<UserInfo>('/me', { signal: AbortSignal.timeout(5000) });
+}
+
+export function changePassword(current: string, next: string) {
+  return request<{ ok: boolean }>('/me/password', { method: 'POST', body: JSON.stringify({ current, new: next }) });
+}
+
+// ---------- sync ----------
+export interface SyncChange {
+  seq?: number;
+  kind: string;
+  id: string;
+  hlc: string;
+  deleted?: boolean;
+  data?: unknown;
+  updatedAt?: number;
+}
+
+export interface RejectedSyncChange extends SyncChange {
+  reason: string;
+}
+
+export function pull(since: number, limit = 500) {
+  return request<{ seq: number; now: number; changes: SyncChange[]; hasMore: boolean }>(
+    `/sync/pull?since=${since}&limit=${limit}`,
+  );
+}
+
+export function push(deviceId: string, changes: SyncChange[]) {
+  return request<{ seq: number; applied: number; seqs: Record<string, number>; rejected: RejectedSyncChange[] }>(
+    '/sync/push',
+    { method: 'POST', body: JSON.stringify({ deviceId, changes }) },
+  );
+}
+
+// ---------- blobs ----------
+export interface BlobMeta {
+  id: string;
+  name: string;
+  kind: string;
+  sha256: string;
+  size: number;
+  createdAt: number;
+}
+
+export function listBlobs() {
+  return request<{ blobs: BlobMeta[]; used: number; quota: number }>('/blobs');
+}
+
+export async function uploadBlob(file: Blob, name: string, kind: 'book' | 'font' = 'book'): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
+  const token = getToken();
+  const res = await fetch(`/api/blobs?name=${encodeURIComponent(name)}&kind=${kind}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-Device-Id': getDeviceId() },
+    body: file,
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.json();
+}
+
+export function deleteBlob(id: string) {
+  return request<{ ok: boolean }>(`/blobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function downloadBlob(id: string): Promise<Blob> {
+  const token = getToken();
+  const res = await fetch(`/api/blobs/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.blob();
+}
+
+export function fetchSettings() {
+  return request<import('../types').ServerSettings>('/settings');
+}
+
+// ---------- admin ----------
+export interface AdminStats {
+  users: number;
+  activeUsers7d: number;
+  blobs: number;
+  storageUsed: number;
+  devices: number;
+  items: number;
+  annotations: number;
+  uploads14d: { day: string; uploads: number; bytes: number }[];
+  serverTime: number;
+}
+export interface AdminUser {
+  id: number; username: string; isAdmin: boolean; disabled: boolean;
+  quotaBytes: number; usedBytes: number; mustChangePassword: boolean;
+  createdAt: number; lastSeenAt: number; deviceCount: number; bookCount: number;
+}
+export function adminStats() { return request<AdminStats>('/admin/stats'); }
+export function adminUsers() { return request<{ users: AdminUser[] }>('/admin/users'); }
+export function adminCreateUser(username: string, password: string, quotaGB: number, isAdmin: boolean) {
+  return request<{ id: number; username: string; password?: string }>('/admin/users', {
+    method: 'POST', body: JSON.stringify({ username, password, quotaGB, isAdmin }),
+  });
+}
+export function adminPatchUser(id: number, patch: { disabled?: boolean; isAdmin?: boolean; quotaGB?: number }) {
+  return request<{ ok: boolean }>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+}
+export function adminDeleteUser(id: number) { return request<{ ok: boolean }>(`/admin/users/${id}`, { method: 'DELETE' }); }
+export function adminResetPassword(id: number) { return request<{ password: string }>(`/admin/users/${id}/reset-password`, { method: 'POST' }); }
+export function adminUserDevices(id: number) {
+  return request<{ devices: { deviceId: string; name: string; platform: string; lastSeenAt: number }[] }>(`/admin/users/${id}/devices`);
+}
+export function adminSettings() { return request<{ allowRegister: boolean; defaultQuotaGB: number }>('/admin/settings'); }
+export function adminSetSettings(patch: { allowRegister?: boolean }) {
+  return request<{ ok: boolean }>('/admin/settings', { method: 'PATCH', body: JSON.stringify(patch) });
+}
+export function adminStorage() {
+  return request<Record<string, unknown>>('/admin/storage');
+}
+export function adminStorageTest() { return request<{ ok: boolean; error?: string }>('/admin/storage/test', { method: 'POST' }); }
+export function adminAudit(limit = 100) {
+  return request<{ entries: { id: number; at: number; username: string; action: string; detail: string }[] }>(`/admin/audit?limit=${limit}`);
+}
+export function adminDevices() {
+  return request<{ devices: { userId: number; username: string; deviceId: string; name: string; platform: string; lastSeenAt: number }[] }>('/admin/devices');
+}

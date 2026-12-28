@@ -1,0 +1,50 @@
+# Dependencies (restored by pnpm install)
+node_modules/
+.pnpm-store/
+
+# Local toolchains and build caches
+.tools/
+.gocache/
+.cache/
+.vite/
+*.tsbuildinfo
+
+# Generated web assets (pnpm run build / build:server)
+web/dist/
+server/webdist/
+web/coverage/
+test-results/
+playwright-report/
+*.map
+
+# Local scratch and test data
+_tmp/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.log
+
+# Locally built binaries (use GitHub Releases for distributables)
+release/
+/server/iread-server
+/server/iread-server.exe
+/iread-server
+/iread-server.exe
+
+# Secrets / local environment
+.env
+.env.*
+!.env.example
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*~

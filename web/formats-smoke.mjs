@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser } from './test-browser.mjs';
+
+const baseURL = process.env.IREAD_TEST_URL;
+assert.equal(new URL(baseURL).hostname, '127.0.0.1');
+const browser = await launchBrowser();
+const page = await browser.newPage({ baseURL, viewport: { width: 450, height: 800 } });
+const errors = [];
+page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+page.on('response', response => { if (response.status() >= 400) console.warn(response.status(), response.url()); });
+const button = name => page.getByRole('button', { name, exact: true });
+const files = ['river.fb2', 'stream.fbz', 'bridge.cbz', 'lamp.pdf'];
+try {
+  await page.goto('/');
+  await page.getByRole('button', { name: /立即注册/ }).click();
+  await page.getByLabel('用户名').fill(`formats-${Date.now()}`);
+  await page.getByLabel('密码').fill('disposable-format-password');
+  await button('注册并开始阅读').click();
+  await page.locator('input[type=file]').setInputFiles(files.map(name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))));
+  await page.getByText('已导入 4 本书').waitFor();
+  for (const file of files) {
+    const [name, ext] = file.split('.');
+    const read = button(`阅读《${name}》`);
+    const visible = async index => {
+      try {
+        await page.waitForFunction(({ ext, index }) => {
+          const view = document.querySelector('foliate-view');
+          const content = view?.renderer?.getContents?.() ?? [];
+          if (view?.lastLocation?.section?.current !== index) return false;
+          return content.some(({ doc }) => {
+            if (!doc?.body) return false;
+            if (ext === 'pdf') return doc.querySelector('#canvas canvas')?.width > 0 && doc.body.textContent.includes(`River page ${index+1}`);
+            if (ext === 'cbz') return doc.images[0]?.naturalWidth === (index ? 320 : 300);
+            return doc.body.textContent.includes(index ? '桥边有一盏灯。' : '沿溪过石桥。');
+          });
+        }, { ext, index }, { timeout: 6000 });
+      } catch (error) {
+        console.error(file, index, await page.evaluate(() => {
+          const view = document.querySelector('foliate-view');
+          return [document.body.innerText, view?.lastLocation?.section, view?.renderer?.getContents?.().map(({doc}) => doc?.body?.innerText)];
+        }));
+        throw error;
+      }
+    };
+    await read.click(); await visible(0);
+    await button('下一页').click(); await visible(1);
+    await button('返回书架').click();
+    await read.click(); await visible(1);
+    await button('上一页').click(); await visible(0);
+    await button('返回书架').click();
+    console.log('PASS: import, render, forward, resume, back:', file);
+  }
+  assert.deepEqual(errors, []);
+} finally { await browser.close(); }

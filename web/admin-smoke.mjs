@@ -1,0 +1,114 @@
+// Run only on a fresh, disposable iRead server: this changes the bootstrap password.
+import assert from 'node:assert/strict';
+import { launchBrowser } from './test-browser.mjs';
+
+const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
+assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/, 'Use a disposable local instance');
+const initial = 'disposable-admin-password';
+const replacement = 'disposable-admin-password-changed';
+const name = `test-reader-${Date.now()}`;
+const password = 'disposable-reader-password';
+const errors = [];
+const browser = await launchBrowser();
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+async function open() {
+  const page = await browser.newPage({ baseURL, viewport: { width: 1100, height: 780 } });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  return page;
+}
+async function login(page, user, pass) {
+  await page.getByLabel('用户名', { exact: true }).fill(user);
+  await page.getByLabel('密码', { exact: true }).fill(pass);
+  await button(page, '进入书架').click();
+}
+
+try {
+  const page = await open();
+  await login(page, 'admin', initial);
+  await page.getByLabel('当前密码').fill(initial);
+  assert.equal(await button(page, '管理控制台').count(), 0);
+  await page.getByLabel('新密码', { exact: true }).fill(replacement);
+  await page.getByLabel('确认新密码').fill('does-not-match');
+  await button(page, '修改密码并重新登录').click();
+  await page.getByRole('alert').filter({ hasText: '不一致' }).waitFor();
+  await page.getByLabel('确认新密码').fill(replacement);
+  await button(page, '修改密码并重新登录').click();
+  await button(page, '进入书架').waitFor();
+  await login(page, 'admin', replacement);
+  await button(page, '管理控制台').click();
+  const registration = page.getByRole('switch', { name: '自助注册' });
+  const initialRegistration = await registration.isChecked();
+  async function setRegistration(enabled) {
+    if (await registration.isChecked() !== enabled) await registration.click();
+    await page.getByRole('switch', { name: '自助注册', checked: enabled }).waitFor();
+  }
+
+  const dialog = page.getByRole('dialog');
+  const manage = () => button(page, `管理 ${name}`).click();
+  const row = page.getByRole('listitem').filter({ hasText: name });
+  await button(page, '管理 admin').click();
+  assert.equal(await button(dialog, '禁用用户').count(), 0);
+  assert.equal(await button(dialog, '删除用户').count(), 0);
+  await button(dialog, '取消').click();
+  if (!initialRegistration) await setRegistration(true);
+  await setRegistration(false);
+  try {
+    const denied = await page.request.post('/api/auth/register', { data: { username: `${name}-x`, password } });
+    assert.equal(denied.status(), 403);
+    assert.equal((await denied.json()).error, 'registration_disabled');
+    await button(page, '新建用户').click();
+    await dialog.getByLabel('用户名').fill(name);
+    await dialog.getByLabel('初始密码').fill(password);
+    await dialog.getByLabel('配额（GB）').fill('2');
+    await button(dialog, '创建用户').click();
+    await row.getByText(/\/ 2 GB/).waitFor();
+  } finally {
+    if (await dialog.isVisible()) await button(dialog, '取消').click();
+    await setRegistration(initialRegistration);
+  }
+
+  await page.setViewportSize({ width: 375, height: 750 });
+  await page.getByLabel('搜索用户名').fill(name);
+  assert.equal(await page.locator('.admin-console').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await manage();
+  await dialog.getByLabel('配额（GB）').fill('3');
+  await button(dialog, '保存修改').click();
+  await row.getByText(/\/ 3 GB/).waitFor();
+  await manage();
+  page.once('dialog', d => d.accept());
+  await button(dialog, '禁用用户').click();
+  await row.getByText('已禁用').waitFor();
+  const reader = await open();
+  await login(reader, name, password);
+  await reader.getByText('账号已被禁用').waitFor();
+  await manage();
+  await button(dialog, '启用用户').click();
+  await row.getByText(/读者 · 正常/).waitFor();
+  await login(reader, name, password);
+  await reader.getByRole('heading', { name: '我的书架' }).waitFor();
+  assert.equal(await button(reader, '管理控制台').count(), 0);
+  await reader.close();
+
+  await manage();
+  page.once('dialog', d => d.accept());
+  await button(dialog, '重置密码').click();
+  await dialog.locator('code').waitFor();
+  assert.ok((await dialog.locator('code').innerText()).length >= 8);
+  await button(dialog, '我已保存').click();
+  await row.getByText(/待改密/).waitFor();
+  await manage();
+  page.once('dialog', d => d.accept(name));
+  await button(dialog, '删除用户').click();
+  await page.getByText('没有匹配的用户。').waitFor();
+  await button(page, '设备').click();
+  await page.getByRole('listitem').filter({ hasText: 'admin' }).first().waitFor();
+  await button(page, '存储').click();
+  await page.getByText('文件占用').waitFor();
+  await button(page, '审计日志').click();
+  await page.getByRole('listitem').filter({ hasText: 'admin_delete_user' }).filter({ hasText: name }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('PASS: password change, registration policy, user management, quota, mobile layout, devices, storage, audit');
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,23 @@
+.setting-check { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: 1; justify-content: flex-end; cursor: pointer; }
+.setting-check input { accent-color: #547b61; width: 17px; height: 17px; }
+.setting-check small { color: #8a8a82; font-size: 12px; text-align: right; }
+.setting-row > span { flex-shrink: 0; }
+.setting-row select { max-width: 60%; }
+.font-hint { margin: -14px 0 16px; line-height: 1.7; }
+.font-upload { margin-bottom: 14px; }
+.font-empty { padding: 8px 0 2px; }
+.font-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.font-list li { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-top: 1px solid #eeeae4; padding: 13px 0; }
+.font-list li:first-child { border-top: none; }
+.font-list li > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.font-list strong { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-list small { color: #8a8a82; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-remove { opacity: 1; font-size: 13px; min-height: 36px; padding: 6px 8px; flex-shrink: 0; }
+@media (max-width: 760px) {
+  .setting-row { flex-wrap: wrap; }
+  .setting-row select { max-width: 100%; flex: 1; min-width: 0; }
+  .setting-check { justify-content: flex-start; flex-wrap: wrap; }
+  .setting-check small { text-align: left; }
+}
+.theme-eink .setting-check input { accent-color: #000; }
+.setting-row > small { color: #8a8a82; font-size: 12px; line-height: 1.5; }

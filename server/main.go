@@ -1,0 +1,238 @@
+package main
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed webdist
+var embeddedWeb embed.FS
+
+type Server struct {
+	uploadLocks [64]sync.Mutex
+	cfg         *Config
+	store       *Store
+	blobs       BlobBackend
+	webFS       fs.FS
+	mux         *http.ServeMux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{"error": code, "message": message})
+}
+
+func methodNotAllowed(w http.ResponseWriter) {
+	writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "方法不允许")
+}
+
+func (s *Server) setupRoutes() {
+	m := http.NewServeMux()
+	m.HandleFunc("/api/health", s.handleHealth)
+	m.HandleFunc("/api/auth/register", s.handleRegister)
+	m.HandleFunc("/api/auth/login", s.handleLogin)
+	m.HandleFunc("/api/auth/logout", s.handleLogout)
+	m.HandleFunc("/api/me", s.requireAuth(s.handleMe))
+	m.HandleFunc("/api/me/password", s.requireAuth(s.handleChangePassword))
+	m.HandleFunc("/api/sync/pull", s.requireAuth(s.handleSyncPull))
+	m.HandleFunc("/api/sync/push", s.requireAuth(s.handleSyncPush))
+	m.HandleFunc("/api/blobs", s.requireAuth(s.handleBlobs))
+	m.HandleFunc("/api/blobs/", s.requireAuth(s.handleBlobByID))
+	m.HandleFunc("/api/settings", s.requireAuth(s.handleClientSettings))
+	m.HandleFunc("/api/admin/stats", s.requireAdmin(s.handleAdminStats))
+	m.HandleFunc("/api/admin/users", s.requireAdmin(s.handleAdminUsers))
+	m.HandleFunc("/api/admin/users/", s.requireAdmin(s.handleAdminUserByID))
+	m.HandleFunc("/api/admin/settings", s.requireAdmin(s.handleAdminSettings))
+	m.HandleFunc("/api/admin/storage", s.requireAdmin(s.handleAdminStorage))
+	m.HandleFunc("/api/admin/storage/test", s.requireAdmin(s.handleAdminStorageTest))
+	m.HandleFunc("/api/admin/audit", s.requireAdmin(s.handleAdminAudit))
+	m.HandleFunc("/api/admin/devices", s.requireAdmin(s.handleAdminDevices))
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
+	m.HandleFunc("/", s.handleWeb)
+	s.mux = m
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "name": "iread-sync-server", "time": time.Now().UnixMilli(),
+		"storage": s.cfg.StorageBackend,
+	})
+}
+
+func contentTypeOf(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".html":
+		return "text/html; charset=utf-8"
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8"
+	case ".css":
+		return "text/css; charset=utf-8"
+	case ".json", ".webmanifest":
+		return "application/manifest+json"
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".woff2":
+		return "font/woff2"
+	case ".woff":
+		return "font/woff"
+	case ".ttf":
+		return "font/ttf"
+	case ".wasm":
+		return "application/wasm"
+	case ".epub":
+		return "application/epub+zip"
+	case ".pdf":
+		return "application/pdf"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func serveWebFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
+	f, err := fsys.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		data, err := io.ReadAll(f)
+		if err != nil {
+			http.Error(w, "read error", http.StatusInternalServerError)
+			return
+		}
+		rs = bytes.NewReader(data)
+	}
+	w.Header().Set("Content-Type", contentTypeOf(name))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), rs)
+}
+
+func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	if p == "" {
+		p = "index.html"
+	}
+	cleaned := path.Clean("/" + p)
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	if strings.Contains(cleaned, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := fs.Stat(s.webFS, cleaned)
+	if err != nil || info.IsDir() {
+		if strings.Contains(cleaned, ".") && !strings.HasSuffix(cleaned, ".html") {
+			http.NotFound(w, r)
+			return
+		}
+		cleaned = "index.html"
+	}
+	if strings.HasPrefix(cleaned, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	serveWebFile(w, r, s.webFS, cleaned)
+}
+
+func (s *Server) init() error {
+	if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
+		return err
+	}
+	st, err := openDB(s.cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	s.store = st
+	be, err := newBlobBackend(s.cfg, st)
+	if err != nil {
+		return err
+	}
+	s.blobs = be
+	if v := st.getSetting("allow_register", boolStr(s.cfg.AllowRegister)); v != "" {
+		s.cfg.AllowRegister = v == "true"
+	}
+	sub, err := fs.Sub(embeddedWeb, "webdist")
+	if err != nil {
+		return err
+	}
+	if _, err := fs.Stat(sub, "index.html"); err == nil {
+		s.webFS = sub
+	} else if s.cfg.WebDir != "" {
+		abs, _ := filepath.Abs(s.cfg.WebDir)
+		s.webFS = os.DirFS(abs)
+	} else {
+		s.webFS = os.DirFS(".")
+	}
+	if s.cfg.WebDir != "" {
+		abs, _ := filepath.Abs(s.cfg.WebDir)
+		s.webFS = os.DirFS(abs)
+	}
+	s.ensureBootstrap()
+	s.setupRoutes()
+	return nil
+}
+
+func main() {
+	cfg := loadConfig()
+	srv := &Server{cfg: cfg}
+	if err := srv.init(); err != nil {
+		log.Fatalf("init failed: %v", err)
+	}
+	go func() {
+		t := time.NewTicker(time.Hour)
+		for range t.C {
+			srv.store.expireSessions()
+		}
+	}()
+	httpSrv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           withSecurity(srv.mux),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Printf("iRead sync-server listening on %s (data=%s storage=%s)", cfg.Addr, cfg.DataDir, cfg.StorageBackend)
+	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func withSecurity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<30)
+		next.ServeHTTP(w, r)
+	})
+}

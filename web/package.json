@@ -1,0 +1,35 @@
+{
+    "name": "iread-web",
+    "private": true,
+    "version": "0.10.0",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc --noEmit && vite build",
+        "build:server": "tsc --noEmit && vite build --outDir ../server/webdist --emptyOutDir",
+        "preview": "vite preview",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "dexie": "^4.0.11",
+        "i18next": "^24.2.0",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "react-i18next": "^15.2.0",
+        "react-router-dom": "^7.1.0",
+        "zustand": "^5.0.2"
+    },
+    "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@vitejs/plugin-react": "^4.3.4",
+        "typescript": "^5.7.2",
+        "vite": "^6.0.7",
+        "@playwright/test": "^1.49.0"
+    },
+    "pnpm": {
+        "onlyBuiltDependencies": [
+            "esbuild"
+        ]
+    }
+}

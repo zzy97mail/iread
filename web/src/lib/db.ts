@@ -1,0 +1,312 @@
+import Dexie, { type Table } from 'dexie';
+import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReaderSettings, ReadingSession, SyncMeta } from '../types';
+import type { BookFormat, BookStatus } from '../types';
+import { countChineseChars, decodeText, nextHlc, randomId, sha256Hex, SUPPORTED_FORMATS } from './util';
+import { extractBookMetadata } from './metadata';
+
+export interface FileRow {
+  id: string; // bookId
+  blob: Blob;
+  name: string;
+  addedAt: number;
+}
+
+export class IReadDB extends Dexie {
+  books!: Table<Book, string>;
+  files!: Table<FileRow, string>;
+  progress!: Table<Progress, string>;
+  annotations!: Table<Annotation, string>;
+  bookmarks!: Table<Bookmark, string>;
+  sessions!: Table<ReadingSession, string>;
+  meta!: Table<SyncMeta, string>;
+  fonts!: Table<FontEntry, string>;
+  collections!: Table<Collection, string>;
+
+  constructor(name: string) {
+    super(name);
+    this.version(1).stores({
+      books: 'id, title, author, sha256, addedAt, updatedAt, lastOpenedAt, status, deleted, dirty',
+      files: 'id',
+      progress: 'bookId, updatedAt, dirty',
+      annotations: 'id, bookId, createdAt, updatedAt, deleted, dirty',
+      bookmarks: 'id, bookId, createdAt, updatedAt, deleted, dirty',
+      sessions: 'id, bookId, startedAt, dayKey, dirty',
+      meta: 'key',
+    });
+    this.version(2).stores({
+      fonts: 'id, name, addedAt, deleted, dirty',
+      collections: 'id, name, updatedAt, deleted, dirty',
+    });
+  }
+}
+
+// Do not auto-claim the legacy, unscoped database: its owner is not known.
+export let db: IReadDB;
+export function selectAccountDatabase(accountId: number): void {
+  const name = `iread-account-${accountId}`;
+  if (db?.name === name) return;
+  db?.close();
+  db = new IReadDB(name);
+}
+
+export const DEFAULT_SETTINGS: ReaderSettings = {
+  theme: 'paper',
+  fontSize: 19,
+  lineHeight: 1.7,
+  fontFamily: 'serif',
+  justify: true,
+  hyphenate: false,
+  fontBold: false,
+  flow: 'paginated',
+  gap: 6,
+  margin: 28,
+  maxColumnCount: 1,
+  eink: false,
+  einkRefreshEvery: 6,
+  idleTimeout: 120,
+  pageTurnAnimation: false,
+  tapToTurn: true,
+  immersive: false,
+  uiFont: 'default',
+};
+
+export const SETTINGS_META_KEY = 'reader-settings';
+
+export async function getSettings(): Promise<ReaderSettings> {
+  const row = await db.meta.get(SETTINGS_META_KEY);
+  if (!row) return { ...DEFAULT_SETTINGS };
+  try {
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(row.value) as Partial<ReaderSettings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export async function saveSettings(patch: Partial<ReaderSettings>): Promise<ReaderSettings> {
+  return db.transaction('rw', db.meta, async () => {
+    const next = { ...await getSettings(), ...patch };
+    const hlc = nextHlc();
+    await db.meta.bulkPut([
+      { key: SETTINGS_META_KEY, value: JSON.stringify(next) },
+      { key: SETTINGS_META_KEY + ':hlc', value: hlc },
+      { key: 'sync:setting:' + SETTINGS_META_KEY, value: JSON.stringify({ data: next, hlc, dirty: true }) },
+    ]);
+    return next;
+  });
+}
+
+export async function importBook(
+  file: File,
+  opts: { title?: string; author?: string; cover?: string } = {},
+): Promise<Book> {
+  const ext = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase();
+  if (!SUPPORTED_FORMATS.includes(ext) || !file.size) throw new Error('格式不支持或文件为空');
+  if (!crypto.subtle) throw new Error('请通过 HTTPS 或本机地址导入');
+  const buf = await file.arrayBuffer();
+  const sha256 = await sha256Hex(buf);
+  const existing = await db.books.where('sha256').equals(sha256).filter(b => !b.deleted).first();
+  if (existing) {
+    await db.files.put({ id: existing.id, blob: file, name: file.name, addedAt: Date.now() });
+    return existing;
+  }
+  const now = Date.now();
+  const id = randomId('b');
+  // Best-effort cover from the file itself. Title/author stay the filename so
+  // the shelf can be predicted right after import; the edit dialog can pull
+  // embedded metadata on demand. TXT/PDF return nothing.
+  let extracted: { cover?: string; author?: string } = {};
+  try { extracted = await extractBookMetadata(file); } catch { extracted = {}; }
+  const title = opts.title || file.name.replace(/\.[^.]+$/, '');
+  const cover = opts.cover === undefined ? extracted.cover : opts.cover;
+  let totalChars: number | undefined;
+  if (ext === 'txt') {
+    try { totalChars = countChineseChars(decodeText(buf)) || undefined; } catch { totalChars = undefined; }
+  }
+  const book: Book = {
+    id,
+    title,
+    author: opts.author || extracted.author || '未知作者',
+    format: ext as BookFormat,
+    size: file.size,
+    sha256,
+    cover,
+    totalChars,
+    addedAt: now,
+    updatedAt: now,
+    status: 'want',
+    source: 'local',
+    dirty: true,
+    hlc: nextHlc(),
+  };
+  await db.transaction('rw', db.files, db.books, async () => {
+    await db.files.put({ id, blob: file, name: file.name, addedAt: now });
+    await db.books.put(book);
+  });
+  return book;
+}
+
+export async function deleteBook(id: string) {
+  const book = await db.books.get(id);
+  if (!book) return;
+  await db.books.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+  await db.files.delete(id);
+}
+
+export async function restoreBook(id: string) {
+  await db.books.update(id, { deleted: false, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function setBookStatus(id: string, status: BookStatus) {
+  await db.books.update(id, { status, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function updateBookMeta(id: string, patch: Partial<Book>) {
+  await db.books.update(id, { ...patch, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function getProgress(bookId: string): Promise<Progress | undefined> {
+  return db.progress.get(bookId);
+}
+
+export async function saveProgress(bookId: string, patch: Partial<Progress>): Promise<void> {
+  const cur = await db.progress.get(bookId);
+  const next: Progress = {
+    bookId,
+    fraction: patch.fraction ?? cur?.fraction ?? 0,
+    cfi: patch.cfi ?? cur?.cfi,
+    index: patch.index ?? cur?.index,
+    location: patch.location ?? cur?.location,
+    percent: patch.percent ?? cur?.percent,
+    updatedAt: Date.now(),
+    dirty: true,
+    hlc: nextHlc(),
+  };
+  await db.progress.put(next);
+  await db.books.update(bookId, { lastOpenedAt: Date.now() });
+}
+
+/** Account for characters read: record a reading session when it is interrupted (page turn covered etc.) */
+export async function recordSession(s: Omit<ReadingSession, 'id' | 'updatedAt' | 'hlc' | 'dirty'>): Promise<void> {
+  const id = s.bookId + ':' + s.startedAt;
+  const cur = await db.sessions.get(id);
+  const next: ReadingSession = {
+    ...s,
+    id,
+    updatedAt: Date.now(),
+    dirty: true,
+    hlc: nextHlc(),
+  };
+  await db.sessions.put({ ...(cur ?? {}), ...next });
+}
+
+export async function addAnnotation(a: Omit<Annotation, 'id' | 'createdAt' | 'updatedAt' | 'dirty' | 'hlc'>): Promise<Annotation> {
+  const now = Date.now();
+  const ann: Annotation = {
+    ...a,
+    id: randomId('a'),
+    createdAt: now,
+    updatedAt: now,
+    dirty: true,
+    hlc: nextHlc(),
+  };
+  await db.annotations.put(ann);
+  return ann;
+}
+
+export async function updateAnnotation(id: string, patch: Partial<Annotation>) {
+  await db.annotations.update(id, { ...patch, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function deleteAnnotation(id: string) {
+  await db.annotations.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function addBookmark(b: Omit<Bookmark, 'id' | 'createdAt' | 'updatedAt' | 'dirty' | 'hlc'>): Promise<Bookmark> {
+  const now = Date.now();
+  const bm: Bookmark = { ...b, id: randomId('m'), createdAt: now, updatedAt: now, dirty: true, hlc: nextHlc() };
+  await db.bookmarks.put(bm);
+  return bm;
+}
+
+export async function deleteBookmark(id: string) {
+  await db.bookmarks.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function setMeta(key: string, value: string) {
+  await db.meta.put({ key, value });
+}
+
+export async function getMeta(key: string): Promise<string | undefined> {
+  return (await db.meta.get(key))?.value;
+}
+
+export async function clearAllLocalData() {
+  // Dexie 4's typed overloads support at most five variadic tables; use the
+  // array form for the full set of tables instead.
+  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions, db.meta, db.fonts, db.collections], async () => {
+    await Promise.all([
+      db.books.clear(), db.files.clear(), db.progress.clear(), db.annotations.clear(),
+      db.bookmarks.clear(), db.sessions.clear(), db.meta.clear(), db.fonts.clear(), db.collections.clear(),
+    ]);
+  });
+}
+
+export async function listCollections(): Promise<Collection[]> {
+  return db.collections.filter(c => !c.deleted).toArray();
+}
+
+export async function addCollection(name: string): Promise<Collection> {
+  const now = Date.now();
+  const col: Collection = {
+    id: randomId('c'),
+    name,
+    createdAt: now,
+    updatedAt: now,
+    dirty: true,
+    hlc: nextHlc(),
+  };
+  await db.collections.put(col);
+  return col;
+}
+
+export async function renameCollection(id: string, name: string) {
+  await db.collections.update(id, { name, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function deleteCollection(id: string) {
+  await db.transaction('rw', [db.collections, db.books], async () => {
+    await db.collections.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+    const books = await db.books.where('collectionId').equals(id).toArray();
+    for (const b of books) {
+      await db.books.update(b.id, { collectionId: undefined, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+    }
+  });
+}
+
+export async function setBookCollection(id: string, collectionId?: string) {
+  await db.books.update(id, { collectionId, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function listFonts(): Promise<FontEntry[]> {
+  return db.fonts.filter(f => !f.deleted).toArray();
+}
+
+export async function addFont(entry: Omit<FontEntry, 'id' | 'addedAt' | 'dirty' | 'hlc'>): Promise<FontEntry> {
+  const row: FontEntry = { ...entry, id: randomId('f'), addedAt: Date.now(), dirty: true, hlc: nextHlc() };
+  await db.fonts.put(row);
+  return row;
+}
+
+export async function updateFont(id: string, patch: Partial<FontEntry>) {
+  await db.fonts.update(id, { ...patch, dirty: true, hlc: nextHlc() });
+}
+
+export async function deleteFont(id: string) {
+  await db.fonts.update(id, { deleted: true, dirty: true, hlc: nextHlc() });
+}
+
+/** Load fonts + collections into memory (used by the app shell after sign-in). */
+export async function loadFontsAndCollections(): Promise<{ fonts: FontEntry[]; collections: Collection[] }> {
+  const [fonts, collections] = await Promise.all([listFonts(), listCollections()]);
+  return { fonts, collections };
+}

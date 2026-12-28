@@ -1,0 +1,113 @@
+import { addFont, deleteFont, listFonts, updateFont } from './db';
+import type { FontEntry } from '../types';
+import { sha256Hex } from './util';
+import { downloadBlob } from './api';
+
+const FONT_VALUE = 'font';
+const ACCEPTED = ['ttf', 'otf', 'woff', 'woff2'];
+const MAX_FONT_BYTES = 12 * 1024 * 1024;
+
+/** families successfully registered with the document */
+const installed = new Set<string>();
+
+export function isCustomFontFamily(family: string): boolean {
+  return family.startsWith('iRead-');
+}
+
+/** CSS value to put in style.fontFamily for a stored family id. */
+export function fontStack(family: string): string {
+  return isCustomFontFamily(family) ? `"${family}", serif` : family;
+}
+
+function familyFor(id: string): string {
+  return `iRead-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+}
+
+async function install(font: FontEntry): Promise<boolean> {
+  if (installed.has(font.family) || !font.data) return false;
+  try {
+    const buf = await font.data.arrayBuffer();
+    const face = new FontFace(font.family, buf);
+    await face.load();
+    document.fonts.add(face);
+    installed.add(font.family);
+    return true;
+  } catch (err) {
+    console.warn('字体加载失败', font.name, err);
+    return false;
+  }
+}
+
+/** Register every locally stored font. Safe to call repeatedly. */
+export async function ensureFontsLoaded(): Promise<FontEntry[]> {
+  const fonts = await listFonts();
+  await Promise.all(fonts.map(f => install(f)));
+  return fonts;
+}
+
+/** Fetch the font binary from the server if this device only knows its metadata. */
+async function ensureFontData(font: FontEntry): Promise<FontEntry> {
+  if (font.data || !font.blobId) return font;
+  try {
+    const blob = await downloadBlob(font.blobId);
+    await updateFont(font.id, { data: blob, dirty: false });
+    return { ...font, data: blob };
+  } catch {
+    return font;
+  }
+}
+
+export async function importFontFile(file: File): Promise<FontEntry> {
+  const ext = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase();
+  if (!ACCEPTED.includes(ext)) throw new Error('仅支持 ttf / otf / woff / woff2 字体文件');
+  if (!file.size) throw new Error('字体文件为空');
+  if (file.size > MAX_FONT_BYTES) throw new Error('字体文件超过 12MB');
+  const data = file.slice(0, file.size, file.type || 'font/ttf');
+  const sha256 = await sha256Hex(await data.arrayBuffer());
+  const existing = (await listFonts()).find(f => f.sha256 === sha256);
+  if (existing) return existing;
+  const name = file.name.replace(/\.[^.]+$/, '');
+  const family = familyFor(sha256.slice(0, 12));
+  const row = await addFont({ name, family, fileName: file.name, size: file.size, data, sha256 });
+  await install(row);
+  return row;
+}
+
+export async function removeFont(id: string) {
+  await deleteFont(id);
+}
+
+/** Ensure a font is available for rendering (downloads on demand). */
+export async function ensureFontReady(family: string): Promise<void> {
+  if (!isCustomFontFamily(family) || installed.has(family)) return;
+  const fonts = await listFonts();
+  const font = fonts.find(f => f.family === family);
+  if (!font) return;
+  const withData = await ensureFontData(font);
+  await install(withData);
+}
+
+export const FONT_ACCEPT = '.ttf,.otf,.woff,.woff2';
+export const FONT_KIND = FONT_VALUE;
+
+const faceUrls = new Map<string, string>();
+
+/**
+ * CSS text that registers a stored custom font inside an EPUB iframe document.
+ * iframe documents have their own font set, so FontFace entries added to the
+ * parent document are not enough for foliate's renderer.
+ */
+export async function fontFaceCss(family: string): Promise<string> {
+  if (!isCustomFontFamily(family)) return '';
+  const fonts = await listFonts();
+  const font = fonts.find(f => f.family === family);
+  if (!font) return '';
+  const withData = await ensureFontData(font);
+  if (!withData.data) return '';
+  let url = faceUrls.get(family);
+  if (!url) {
+    url = URL.createObjectURL(withData.data);
+    faceUrls.set(family, url);
+  }
+  return `@font-face { font-family: "${family}"; src: url("${url}"); }`;
+}

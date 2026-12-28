@@ -1,0 +1,14 @@
+{
+  "name": "iRead 阅读器",
+  "short_name": "iRead",
+  "description": "本地优先、多端同步、为长文深度阅读与墨水屏而生的阅读软件",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f4ee",
+  "theme_color": "#f7f4ee",
+  "orientation": "any",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
