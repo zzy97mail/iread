@@ -98,6 +98,9 @@ if __name__ == '__main__':
     with ZipFile(src, 'w', ZIP_DEFLATED) as z:
         for name, data in docs.items():
             z.writestr(name, data)
+        for name in ['Dockerfile', 'docker-compose.yml', '.dockerignore', 'scripts/backup.sh', 'scripts/restore.sh']:
+            path = root / name
+            if path.is_file(): z.write(path, path.relative_to(root).as_posix())
         for pattern in ['scripts/package.py', 'scripts/format-fixtures.py', 'scripts/Start-iRead.cmd', 'docs/*.md', 'server/*.go', 'server/go.mod',
                         'server/go.sum', 'web/src/**/*', 'web/public/**/*', 'web/fixtures/*', 'web/*.mjs',
                         'web/.npmrc', 'web/worker.js', 'web/index.html', 'web/tsconfig.json', 'web/vite.config.ts',

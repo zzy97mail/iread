@@ -21,6 +21,8 @@ var embeddedWeb embed.FS
 
 type Server struct {
 	uploadLocks [64]sync.Mutex
+	loginMu     sync.Mutex
+	loginTries  map[string]*loginAttempt
 	cfg         *Config
 	store       *Store
 	blobs       BlobBackend
@@ -50,6 +52,7 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/auth/logout", s.handleLogout)
 	m.HandleFunc("/api/me", s.requireAuth(s.handleMe))
 	m.HandleFunc("/api/me/password", s.requireAuth(s.handleChangePassword))
+	m.HandleFunc("/api/me/sessions", s.requireAuth(s.handleMySessions))
 	m.HandleFunc("/api/sync/pull", s.requireAuth(s.handleSyncPull))
 	m.HandleFunc("/api/sync/push", s.requireAuth(s.handleSyncPush))
 	m.HandleFunc("/api/blobs", s.requireAuth(s.handleBlobs))

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +19,23 @@ import (
 )
 
 const (
-	argonTime    = 2
-	argonMemory  = 64 * 1024
-	argonThreads = 2
-	argonKeyLen  = 32
-	sessionTTL   = 30 * 24 * time.Hour
+	argonTime     = 2
+	argonMemory   = 64 * 1024
+	argonThreads  = 2
+	argonKeyLen   = 32
+	sessionTTL    = 30 * 24 * time.Hour
+	loginMaxTries = 5
+	loginWindow   = 15 * time.Minute
+	loginBaseWait = time.Minute
+	loginMaxWait  = 15 * time.Minute
 )
+
+type loginAttempt struct {
+	fails        int
+	windowStart  time.Time
+	blockedUntil time.Time
+	strikes      int
+}
 
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
@@ -255,8 +268,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "请求格式错误")
 		return
 	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	key := strings.ToLower(strings.TrimSpace(req.Username)) + "|" + host
+	if wait := s.loginWait(key); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writeErr(w, http.StatusTooManyRequests, "too_many_attempts", "尝试过于频繁，请稍后再试")
+		return
+	}
 	u, err := s.store.getUserByUsername(strings.TrimSpace(req.Username))
 	if err != nil || !verifyPassword(req.Password, u.PassHash) {
+		if wait := s.recordLoginFailure(key); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			writeErr(w, http.StatusTooManyRequests, "too_many_attempts", "尝试过于频繁，请稍后再试")
+			return
+		}
 		writeErr(w, http.StatusUnauthorized, "bad_credentials", "用户名或密码错误")
 		return
 	}
@@ -264,6 +292,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "account_disabled", "账号已被禁用")
 		return
 	}
+	s.clearLoginFailures(key)
 	token, err := s.createSession(u.ID, req.DeviceID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "session_failed", "无法创建会话")
@@ -294,6 +323,141 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.db.Exec(`DELETE FROM sessions WHERE token=?`, token)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) loginWait(key string) time.Duration {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	attempt := s.loginTries[key]
+	if attempt == nil {
+		return 0
+	}
+	if wait := time.Until(attempt.blockedUntil); wait > 0 {
+		return wait
+	}
+	return 0
+}
+
+func (s *Server) recordLoginFailure(key string) time.Duration {
+	now := time.Now()
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginTries == nil {
+		s.loginTries = make(map[string]*loginAttempt)
+	}
+	attempt := s.loginTries[key]
+	if attempt == nil {
+		attempt = &loginAttempt{}
+		s.loginTries[key] = attempt
+	}
+	if attempt.windowStart.IsZero() || now.Sub(attempt.windowStart) > loginWindow {
+		attempt.fails = 0
+		attempt.windowStart = now
+	}
+	attempt.fails++
+	if attempt.fails >= loginMaxTries {
+		attempt.strikes++
+		if attempt.strikes > 4 {
+			attempt.strikes = 4
+		}
+		wait := loginBaseWait << (attempt.strikes - 1)
+		if wait > loginMaxWait {
+			wait = loginMaxWait
+		}
+		attempt.blockedUntil = now.Add(wait)
+		attempt.fails = 0
+		attempt.windowStart = now
+	}
+	if len(s.loginTries) > 4096 {
+		for k, v := range s.loginTries {
+			if now.After(v.blockedUntil) && now.Sub(v.windowStart) > time.Hour {
+				delete(s.loginTries, k)
+			}
+		}
+	}
+	if wait := time.Until(attempt.blockedUntil); wait > 0 {
+		return wait
+	}
+	return 0
+}
+
+func (s *Server) clearLoginFailures(key string) {
+	s.loginMu.Lock()
+	delete(s.loginTries, key)
+	s.loginMu.Unlock()
+}
+
+type mySession struct {
+	DeviceID   string `json:"deviceId"`
+	Name       string `json:"name"`
+	Platform   string `json:"platform"`
+	LastSeenAt int64  `json:"lastSeenAt"`
+	CreatedAt  int64  `json:"createdAt"`
+	ExpiresAt  int64  `json:"expiresAt"`
+	Sessions   int    `json:"sessions"`
+	Current    bool   `json:"current"`
+}
+
+func (s *Server) handleMySessions(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	switch r.Method {
+	case http.MethodGet:
+		rows, err := s.store.db.Query(`SELECT s.device, COALESCE(d.name,''), COALESCE(d.platform,''),
+			COALESCE(MAX(d.last_seen_at),0), MAX(s.created_at), MAX(s.expires_at), COUNT(*)
+			FROM sessions s LEFT JOIN devices d ON d.user_id=s.user_id AND d.device_id=s.device
+			WHERE s.user_id=? AND s.expires_at>? GROUP BY s.device ORDER BY MAX(s.created_at) DESC`, u.ID, time.Now().UnixMilli())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", "无法读取设备列表")
+			return
+		}
+		defer rows.Close()
+		current := strings.TrimSpace(r.Header.Get("X-Device-Id"))
+		list := make([]mySession, 0)
+		for rows.Next() {
+			var item mySession
+			if err := rows.Scan(&item.DeviceID, &item.Name, &item.Platform, &item.LastSeenAt, &item.CreatedAt, &item.ExpiresAt, &item.Sessions); err != nil {
+				writeErr(w, http.StatusInternalServerError, "db_error", "无法读取设备列表")
+				return
+			}
+			item.Current = current != "" && item.DeviceID == current
+			list = append(list, item)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sessions": list, "currentDeviceId": current})
+	case http.MethodDelete:
+		var req struct {
+			DeviceID string `json:"deviceId"`
+			Others   bool   `json:"others"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", "请求格式错误")
+			return
+		}
+		var result interface{ RowsAffected() (int64, error) }
+		var err error
+		if req.Others {
+			current := strings.TrimSpace(r.Header.Get("X-Device-Id"))
+			if current == "" {
+				writeErr(w, http.StatusBadRequest, "bad_request", "缺少当前设备标识")
+				return
+			}
+			result, err = s.store.db.Exec(`DELETE FROM sessions WHERE user_id=? AND device<>?`, u.ID, current)
+		} else {
+			device := strings.TrimSpace(req.DeviceID)
+			if device == "" {
+				writeErr(w, http.StatusBadRequest, "bad_request", "缺少设备标识")
+				return
+			}
+			result, err = s.store.db.Exec(`DELETE FROM sessions WHERE user_id=? AND device=?`, u.ID, device)
+		}
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", "无法撤销会话")
+			return
+		}
+		revoked, _ := result.RowsAffected()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": revoked})
+	default:
+		methodNotAllowed(w)
+	}
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {

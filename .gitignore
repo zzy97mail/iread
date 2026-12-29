@@ -20,6 +20,8 @@ playwright-report/
 # Local scratch and test data
 _tmp/
 data/
+__pycache__/
+*.pyc
 *.db
 *.db-wal
 *.db-shm

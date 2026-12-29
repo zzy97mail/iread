@@ -119,6 +119,29 @@ export function deleteAccount(password: string) {
   return request<{ ok: boolean }>('/me', { method: 'DELETE', body: JSON.stringify({ password }) });
 }
 
+export interface SessionInfo {
+  deviceId: string;
+  name: string;
+  platform: string;
+  lastSeenAt: number;
+  createdAt: number;
+  expiresAt: number;
+  sessions: number;
+  current: boolean;
+}
+
+export function listSessions() {
+  return request<{ sessions: SessionInfo[]; currentDeviceId: string }>('/me/sessions');
+}
+
+export function revokeSession(deviceId: string) {
+  return request<{ ok: boolean; revoked: number }>('/me/sessions', { method: 'DELETE', body: JSON.stringify({ deviceId }) });
+}
+
+export function revokeOtherSessions() {
+  return request<{ ok: boolean; revoked: number }>('/me/sessions', { method: 'DELETE', body: JSON.stringify({ others: true }) });
+}
+
 // ---------- sync ----------
 export interface SyncChange {
   seq?: number;

@@ -77,14 +77,14 @@ async function collectDirty(): Promise<SyncChange[]> {
   for (const a of anns) {
     out.push({
       kind: 'annotation', id: a.id, hlc: a.hlc || nextHlc(), deleted: !!a.deleted,
-      data: { bookId: a.bookId, type: a.type, cfi: a.cfi, text: a.text, note: a.note, color: a.color, chapter: a.chapter, percent: a.percent, createdAt: a.createdAt, updatedAt: a.updatedAt },
+      data: { bookId: a.bookId, type: a.type, cfi: a.cfi, text: a.text, note: a.note, color: a.color, chapter: a.chapter, percent: a.percent, locator: a.locator, createdAt: a.createdAt, updatedAt: a.updatedAt },
     });
   }
   const bms = await db.bookmarks.filter((b) => !!b.dirty).toArray();
   for (const b of bms) {
     out.push({
       kind: 'bookmark', id: b.id, hlc: b.hlc || nextHlc(), deleted: !!b.deleted,
-      data: { bookId: b.bookId, cfi: b.cfi, fraction: b.fraction, text: b.text, chapter: b.chapter, createdAt: b.createdAt, updatedAt: b.updatedAt },
+      data: { bookId: b.bookId, cfi: b.cfi, fraction: b.fraction, text: b.text, chapter: b.chapter, locator: b.locator, createdAt: b.createdAt, updatedAt: b.updatedAt },
     });
   }
   const sessions = await db.sessions.filter((s) => !!s.dirty).toArray();
@@ -241,6 +241,7 @@ async function applyRemote(changes: SyncChange[], dirty = false) {
           color: String(data.color ?? 'gold'),
           chapter: data.chapter as string | undefined,
           percent: data.percent as number | undefined,
+          locator: data.locator as Annotation['locator'],
           createdAt: Number(data.createdAt ?? Date.now()),
           updatedAt: Number(data.updatedAt ?? Date.now()),
           deleted: !!c.deleted,
@@ -257,6 +258,7 @@ async function applyRemote(changes: SyncChange[], dirty = false) {
           fraction: Number(data.fraction ?? 0),
           text: data.text as string | undefined,
           chapter: data.chapter as string | undefined,
+          locator: data.locator as Bookmark['locator'],
           createdAt: Number(data.createdAt ?? Date.now()),
           updatedAt: Number(data.updatedAt ?? Date.now()),
           deleted: !!c.deleted,

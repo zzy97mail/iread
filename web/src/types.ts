@@ -49,6 +49,8 @@ export interface Annotation {
   color: string;
   chapter?: string;
   percent?: number;
+  /** Fixed-layout anchor (PDF page index plus rects normalized to the page). */
+  locator?: PdfLocator;
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;
@@ -63,11 +65,26 @@ export interface Bookmark {
   fraction: number;
   text?: string;
   chapter?: string;
+  /** Fixed-layout page anchor, used when cfi is unavailable. */
+  locator?: PdfLocator;
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;
   dirty?: boolean;
   hlc?: string;
+}
+
+export interface PdfRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PdfLocator {
+  /** 0-based spine/page index. */
+  page: number;
+  rects: PdfRect[];
 }
 
 export interface ReadingSession {

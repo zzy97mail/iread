@@ -3,13 +3,13 @@ import type { CSSProperties, DragEvent, FormEvent } from 'react';
 import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, clearAllLocalData, db, deleteAnnotation, deleteBook, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
-import { ApiError, deleteAccount, deleteBlob, fetchMe, getToken, login, logout, register, setToken, rememberAccount, offlineAccount } from './lib/api';
+import { ApiError, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, getSyncState, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
-import type { Annotation, Book, Bookmark, Collection, FontEntry, ReaderSettings, UserInfo } from './types';
+import type { Annotation, Book, Bookmark, Collection, FontEntry, PdfLocator, PdfRect, ReaderSettings, UserInfo } from './types';
 import { decodeText, formatBytes, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
-import { BookSearch, type SearchView } from './BookSearch';
+import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
 import { ensureFontReady, ensureFontsLoaded, fontFaceCss, fontStack, isCustomFontFamily } from './lib/fonts';
@@ -46,7 +46,7 @@ export default function App() {
   const [books, setBooks] = useState<Book[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
   const [fonts, setFonts] = useState<FontEntry[]>([]);
-  const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number } } | null>(null);
+  const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
   const [toast, setToast] = useState('');
   const [booting, setBooting] = useState(() => !!getToken());
   const [bootError, setBootError] = useState('');
@@ -627,7 +627,66 @@ function AuthScreen({ onAuthed, onGuest, guest = false }: {
     {onGuest && <button className="link-button" onClick={onGuest}>{guest ? '返回本地书架' : '先不登录，本地阅读'}</button>}</div></div>;
 }
 
-type AccountPanel = 'data' | 'security' | null;
+type AccountPanel = 'data' | 'security' | 'devices' | null;
+
+function DeviceSessionsSheet({ onClose, notify }: { onClose: () => void; notify: (message: string) => void }) {
+  const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    try {
+      const result = await listSessions();
+      setSessions(result.sessions);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法读取设备列表');
+    }
+  };
+  useEffect(() => { void refresh(); }, []);
+  const revoke = async (session: SessionInfo) => {
+    const ok = await confirmDialog({
+      title: '撤销设备', message: `撤销「${session.name || '未知设备'}」的登录会话？该设备需要重新登录。`,
+      confirmText: '撤销', danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const result = await revokeSession(session.deviceId);
+      notify(`已撤销 ${result.revoked} 个会话`);
+      await refresh();
+    } catch (err) { setError(err instanceof Error ? err.message : '无法撤销设备'); }
+    finally { setBusy(false); }
+  };
+  const revokeOthers = async () => {
+    const ok = await confirmDialog({
+      title: '退出其他设备', message: '撤销除当前设备外的全部登录会话？其他设备需要重新登录。',
+      confirmText: '全部退出', danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const result = await revokeOtherSessions();
+      notify(`已退出 ${result.revoked} 个其他会话`);
+      await refresh();
+    } catch (err) { setError(err instanceof Error ? err.message : '无法退出其他设备'); }
+    finally { setBusy(false); }
+  };
+  const others = (sessions ?? []).filter(session => !session.current).length;
+  return <Sheet title="设备与登录" onClose={onClose}>
+    {error && <p className="error-text" role="alert">{error}</p>}
+    {sessions === null ? <p className="muted" role="status">正在读取设备…</p> :
+      !sessions.length ? <div className="empty-state"><h3>没有登录设备</h3><p>当前账号没有可管理的活动会话。</p></div> :
+      <ul className="session-list">{sessions.map(session => <li key={session.deviceId || session.createdAt} className="session-item">
+        <div className="session-info">
+          <strong>{session.name || '未知设备'}{session.current && <span className="session-current">当前设备</span>}</strong>
+          <small>{session.platform || 'web'} · 登录于 {new Date(session.createdAt).toLocaleString('zh-CN')}</small>
+          {session.sessions > 1 && <small>{session.sessions} 个活动会话</small>}
+        </div>
+        {!session.current && <button type="button" className="secondary" disabled={busy} onClick={() => void revoke(session)}>撤销</button>}
+      </li>)}</ul>}
+    {others > 0 && <button type="button" className="secondary session-revoke-all" disabled={busy} onClick={() => void revokeOthers()}>退出其他设备</button>}
+  </Sheet>;
+}
 
 function Account({ user, guest, offline, books, syncState, onSync, onSettings, onAdmin, onChangePassword, onSignOut, onLogin, notify, onDeleteAccount }: {
   user: UserInfo | null; guest: boolean; offline: boolean; books: Book[]; syncState: SyncState; onSync: () => void;
@@ -715,6 +774,11 @@ function Account({ user, guest, offline, books, syncState, onSync, onSettings, o
           <span className="row-text"><strong>账号与安全</strong><small>修改密码、退出登录、注销账号</small></span>
           <span className="chevron"><Icon name="chevron" size={18} /></span>
         </button>
+        <button type="button" className="account-row" aria-label="设备与登录" disabled={offline} onClick={() => setPanel('devices')}>
+          <span className="row-icon"><Icon name="devices" size={18} /></span>
+          <span className="row-text"><strong>设备与登录</strong><small>{offline ? '离线时不可用' : '查看并撤销其他设备的登录会话'}</small></span>
+          <span className="chevron"><Icon name="chevron" size={18} /></span>
+        </button>
       </div>
       <SyncCenter state={syncState} offline={offline} books={books} onSync={onSync} />
     </>}
@@ -725,6 +789,7 @@ function Account({ user, guest, offline, books, syncState, onSync, onSettings, o
     {panel === 'security' && <Sheet title="账号与安全" onClose={closePanel}>
       <SheetSectionList sections={[{ title: `账号：${user?.username ?? ''}`, items: securityItems }]} onClose={closePanel} />
     </Sheet>}
+    {panel === 'devices' && <DeviceSessionsSheet onClose={closePanel} notify={notify} />}
   </section>;
 }
 
@@ -795,7 +860,7 @@ function SyncCenter({ state, offline, books, onSync }: { state: SyncState; offli
 type TocItem = { label: string; href?: string; subitems?: TocItem[] };
 type TextMark = { value: string; color: string };
 type Draw = (rects: DOMRectList, options?: { color?: string; writingMode?: string; width?: number }) => SVGElement;
-type SelectionQuote = { cfi: string; text: string; chapter?: string };
+type SelectionQuote = { cfi?: string; text: string; chapter?: string; locator?: PdfLocator };
 
 function Contents({ items, current, jump }: { items: TocItem[]; current: string; jump: (href: string) => void }) {
   return <ul className="reader-toc">{items.map((item, i) => <li key={i}>
@@ -805,15 +870,19 @@ function Contents({ items, current, jump }: { items: TocItem[]; current: string;
 }
 
 type FoliateView = HTMLElement & SearchView & {
-  book: { toc?: TocItem[]; destroy?(): void | Promise<void> };
+  book: {
+    toc?: TocItem[];
+    destroy?(): void | Promise<void>;
+    sections?: { load?(): Promise<{ src: string; onZoom(options: { doc: Document; scale: number }): unknown }> }[];
+  };
   isFixedLayout: boolean;
-  renderer: HTMLElement & { setStyles?(css: string): void };
+  renderer: HTMLElement & { setStyles?(css: string): void; getContents?(): { doc?: Document; index?: number }[] };
   resolveNavigation(target: string): { index: number } | undefined;
   addAnnotation(mark: TextMark): Promise<unknown>;
   deleteAnnotation(mark: TextMark): Promise<unknown>;
   open(file: File): Promise<void>;
   init(options: { lastLocation?: string; showTextStart: boolean }): Promise<void>;
-  goTo(target: string): Promise<unknown>;
+  goTo(target: string | number): Promise<unknown>;
   goToFraction(fraction: number): Promise<unknown>;
   close(): void;
   prev(): Promise<void>;
@@ -826,7 +895,84 @@ function disposeView(el: FoliateView) {
   }
 }
 
-function Reader({ book, settings, onClose, anchor }: { book: Book; settings: ReaderSettings; onClose: () => void; anchor?: { cfi?: string; fraction?: number } }) {
+/** Turn a fixed-layout selection into page-relative rects that survive zoom and reload. */
+function pdfLocatorFromRange(doc: Document, range: Range, page: number): PdfLocator | null {
+  const width = doc.documentElement.clientWidth || doc.body?.clientWidth || 1;
+  const height = doc.documentElement.clientHeight || doc.body?.clientHeight || 1;
+  const rects: PdfRect[] = [];
+  for (const rect of Array.from(range.getClientRects())) {
+    if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0.5 || rect.height <= 0.5) continue;
+    rects.push({
+      x: Math.max(0, rect.left / width), y: Math.max(0, rect.top / height),
+      w: Math.min(1, rect.width / width), h: Math.min(1, rect.height / height),
+    });
+  }
+  return rects.length ? { page, rects } : null;
+}
+
+function textRangeForOffsets(root: Node, start: number, end: number): Range | null {
+  const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let position = 0;
+  let startNode: Text | null = null;
+  let endNode: Text | null = null;
+  let startOffset = 0;
+  let endOffset = 0;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const length = node.nodeValue?.length ?? 0;
+    const next = position + length;
+    if (!startNode && start >= position && start < next) {
+      startNode = node; startOffset = start - position;
+    }
+    if (startNode && end <= next) {
+      endNode = node; endOffset = end - position;
+      break;
+    }
+    position = next;
+  }
+  if (!startNode || !endNode) return null;
+  const range = root.ownerDocument!.createRange();
+  range.setStart(startNode, Math.max(0, Math.min(startOffset, startNode.length)));
+  range.setEnd(endNode, Math.max(0, Math.min(endOffset, endNode.length)));
+  return range;
+}
+
+/** Draw fixed-layout marks inside the page iframe; coordinates are percentages of the page viewport. */
+function paintPdfMarks(doc: Document, annotations: Annotation[], dark: boolean, eink: boolean, search?: PdfLocator | null) {
+  const page = Number(doc.documentElement.dataset.ireadPage ?? NaN);
+  if (!Number.isFinite(page)) return;
+  let layer = doc.getElementById('iread-pdf-marks');
+  if (!layer) {
+    layer = doc.createElement('div');
+    layer.id = 'iread-pdf-marks';
+    Object.assign(layer.style, {
+      position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh',
+      pointerEvents: 'none', zIndex: '5', overflow: 'hidden',
+    });
+    (doc.body ?? doc.documentElement).append(layer);
+  }
+  layer.replaceChildren();
+  const addRects = (rects: PdfRect[], color: string, opacity: string) => {
+    for (const rect of rects) {
+      const box = doc.createElement('div');
+      Object.assign(box.style, {
+        position: 'absolute', left: `${rect.x * 100}%`, top: `${rect.y * 100}%`,
+        width: `${rect.w * 100}%`, height: `${rect.h * 100}%`,
+        background: color, opacity, borderRadius: '2px',
+      });
+      layer!.append(box);
+    }
+  };
+  for (const mark of annotations) {
+    const locator = mark.locator;
+    if (mark.deleted || !locator || locator.page !== page || !locator.rects.length) continue;
+    const color = eink ? '#111111' : markInk(mark.color, dark);
+    addRects(locator.rects, color, eink ? '0.35' : '0.22');
+  }
+  if (search && search.page === page) addRects(search.rects, eink ? '#111111' : '#f2c94c', eink ? '0.35' : '0.42');
+  if (!layer.childElementCount) layer.remove();
+}
+
+function Reader({ book, settings, onClose, anchor }: { book: Book; settings: ReaderSettings; onClose: () => void; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<FoliateView | null>(null);
   const textView = useRef<HTMLPreElement | null>(null);
@@ -877,10 +1023,21 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
   };
   const [toc, setToc] = useState<TocItem[]>([]);
   const [currentHref, setCurrentHref] = useState('');
+  const [chapterLabel, setChapterLabel] = useState('');
+  const [sectionInfo, setSectionInfo] = useState<{ current: number; total: number } | null>(null);
+  const [fixedLayout, setFixedLayout] = useState(false);
   const [quote, setQuote] = useState<SelectionQuote | null>(null);
   const [saving, setSaving] = useState(false);
   const [inkColor, setInkColor] = useState<string>('gold');
   const scanned = useRef(0);
+  const searchLocator = useRef<PdfLocator | null>(null);
+  const refreshPdfMarks = (list = marks.current) => {
+    const dark = settings.theme === 'night' || settings.theme === 'oled';
+    const eink = settings.eink || settings.theme === 'eink';
+    for (const content of view.current?.renderer.getContents?.() ?? []) {
+      if (content.doc) paintPdfMarks(content.doc, list, dark, eink, searchLocator.current);
+    }
+  };
   const clock = useReadingClock(book.id, ready && !showTools && !showContents, settings.idleTimeout, () => scanned.current);
   const { interact } = clock;
   const changeQuote = (value: SelectionQuote | null) => { selection.current = value; setQuote(value); };
@@ -1009,19 +1166,31 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
           el.addEventListener('load', event => {
             const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
             currentDoc.current = doc;
+            doc.documentElement.dataset.ireadPage = String(index);
+            if (el.isFixedLayout) {
+              setFixedLayout(true);
+              paintPdfMarks(doc, marks.current, dark, eink, searchLocator.current);
+            }
             changeQuote(null);
             doc.addEventListener('selectionchange', () => {
-              if (currentDoc.current !== doc || el.isFixedLayout) return;
+              if (currentDoc.current !== doc) currentDoc.current = doc;
               const selected = doc.getSelection();
               const text = selected?.toString().trim();
               if (!selected?.rangeCount || selected.isCollapsed || !text) return;
               try {
-                changeQuote({ cfi: el.getCFI(index, selected.getRangeAt(0)), text, chapter: chapter.current });
+                const range = selected.getRangeAt(0);
+                if (el.isFixedLayout) {
+                  const locator = pdfLocatorFromRange(doc, range, index);
+                  if (locator) changeQuote({ text, chapter: chapter.current, locator });
+                } else {
+                  changeQuote({ cfi: el.getCFI(index, range), text, chapter: chapter.current });
+                }
               } catch { changeQuote(null); }
             }, { signal });
             doc.addEventListener('pointerdown', (event) => {
+              currentDoc.current = doc;
               interact.current();
-              if (currentDoc.current === doc) changeQuote(null);
+              changeQuote(null);
               if (autoHideRef.current && !el.isFixedLayout && !doc.getSelection()?.toString().trim()) {
                 const docWidth = doc.documentElement.clientWidth || 1;
                 const ratio = event.clientX / docWidth;
@@ -1052,12 +1221,15 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
           el.addEventListener('relocate', event => {
             const { fraction, cfi, section, tocItem } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem }>).detail;
             chapter.current = tocItem?.label ?? '';
+            setChapterLabel(tocItem?.label ?? '');
+            setSectionInfo(section ? { current: section.current, total: section.total } : null);
             setCurrentHref(tocItem?.href ?? '');
             persist(fraction ?? (section ? section.current / Math.max(section.total, 1) : 0), cfi, section?.current);
           }, { signal });
           await el.init({ lastLocation: saved?.cfi, showTextStart: true });
           const jumpTo = initialAnchor.current;
-          if (jumpTo?.cfi) await el.goTo(jumpTo.cfi).catch(() => setError('无法跳转到标注位置'));
+          if (jumpTo?.locator) await el.goTo(jumpTo.locator.page).catch(() => setError('无法跳转到标注位置'));
+          else if (jumpTo?.cfi) await el.goTo(jumpTo.cfi).catch(() => setError('无法跳转到标注位置'));
           else if (jumpTo?.fraction != null) await el.goToFraction(jumpTo.fraction).catch(() => setError('无法跳转到标注位置'));
         }
         if (!signal.aborted) setReady(true);
@@ -1090,7 +1262,16 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
     try { await clock.finish(); } catch { setError('无法完整保存阅读记录，请再次返回书架'); return; }
     onClose();
   };
-  const bookmark = async () => { const bm = await addBookmark({ bookId: book.id, cfi: location.current, fraction: progress, text: `阅读进度 ${(progress * 100).toFixed(0)}%` }); setBookmarks(v => [...v, bm]); };
+  const bookmark = async () => {
+    const fixed = !!view.current?.isFixedLayout;
+    const page = sectionInfo?.current ?? 0;
+    const bm = await addBookmark({
+      bookId: book.id, cfi: location.current, fraction: progress,
+      text: fixed ? `第 ${page + 1} 页` : `阅读进度 ${(progress * 100).toFixed(0)}%`,
+      ...(fixed ? { locator: { page, rects: [] } } : {}),
+    });
+    setBookmarks(v => [...v, bm]);
+  };
   const saveMark = async (type: 'underline' | 'note') => {
     const selected = selection.current;
     const note = noteText.trim();
@@ -1098,10 +1279,13 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
     setSaving(true);
     try {
       const cfi = selected?.cfi ?? location.current;
-      const existing = selected && marks.current.find(mark => mark.cfi === cfi && mark.type !== 'note');
+      const fixed = !!view.current?.isFixedLayout;
+      const locator = selected?.locator ?? (fixed ? { page: sectionInfo?.current ?? 0, rects: [] } : undefined);
+      const existing = selected?.cfi ? marks.current.find(mark => mark.cfi === cfi && mark.type !== 'note') : undefined;
       const value = { bookId: book.id, type: selected ? 'underline' as const : 'note' as const, cfi,
         text: selected?.text ?? note, note: note || (existing || undefined)?.note, color: inkColor,
-        chapter: selected?.chapter ?? chapter.current, percent: progress };
+        chapter: selected?.chapter ?? chapter.current, percent: progress,
+        ...(locator ? { locator } : {}) };
       let mark: Annotation;
       if (existing) {
         await updateAnnotation(existing.id, value);
@@ -1116,7 +1300,8 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
         document.getSelection()?.removeAllRanges();
         paintMarks(textView.current, marks.current);
       }
-      if (mark.type !== 'note') await view.current?.addAnnotation({ ...mark, value: mark.cfi });
+      if (fixed) refreshPdfMarks();
+      else if (mark.type !== 'note' && mark.cfi) await view.current?.addAnnotation({ ...mark, value: mark.cfi });
     } catch { setError('无法保存或显示标注'); }
     finally { setSaving(false); }
   };
@@ -1129,7 +1314,8 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
         CSS.highlights?.delete('iread-match');
         paintMarks(textView.current, marks.current);
       }
-      if (mark.type !== 'note' && mark.cfi) await view.current?.deleteAnnotation({ ...mark, value: mark.cfi });
+      if (view.current?.isFixedLayout) refreshPdfMarks();
+      else if (mark.type !== 'note' && mark.cfi) await view.current?.deleteAnnotation({ ...mark, value: mark.cfi });
     } catch { setError('无法删除标注'); }
   };
   const jump = (target: string) => {
@@ -1142,7 +1328,72 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
       pre.scrollTop = (offset / total) * (pre.scrollHeight - pre.clientHeight);
       return;
     }
+    if (target.startsWith('pdf:')) {
+      try {
+        const locator = JSON.parse(target.slice(4)) as PdfLocator;
+        if (!locator || !Array.isArray(locator.rects)) return;
+        searchLocator.current = locator;
+        return view.current?.goTo(locator.page)?.then(() => refreshPdfMarks()).catch(() => setError('无法跳转到此位置'));
+      } catch { return; }
+    }
     return view.current?.goTo(target)?.catch(() => setError('无法跳转到此位置'));
+  };
+  const searchFixed = async (term: string, isCancelled: () => boolean, onProgress: (message: string) => void): Promise<FixedSearchResult> => {
+    const sections = view.current?.book.sections ?? [];
+    const hits: SearchHit[] = [];
+    let skipped = 0;
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    for (let i = 0; i < sections.length; i++) {
+      if (isCancelled()) return { hits, skipped };
+      onProgress(`正在查找 ${i + 1} / ${sections.length}`);
+      const section = sections[i];
+      if (!section.load) { skipped++; continue; }
+      let iframe: HTMLIFrameElement | null = null;
+      try {
+        const loaded = await section.load();
+        if (isCancelled()) return { hits, skipped };
+        iframe = document.createElement('iframe');
+        iframe.setAttribute('sandbox', 'allow-same-origin');
+        iframe.setAttribute('aria-hidden', 'true');
+        iframe.tabIndex = -1;
+        iframe.style.cssText = 'position:fixed;left:-10000px;top:0;border:0;opacity:0;pointer-events:none;';
+        document.body.appendChild(iframe);
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error('PDF 页面加载超时')), 15000);
+          iframe!.addEventListener('load', () => { window.clearTimeout(timer); resolve(); }, { once: true });
+          iframe!.src = loaded.src;
+        });
+        if (isCancelled()) return { hits, skipped };
+        const doc = iframe.contentDocument;
+        if (!doc) { skipped++; continue; }
+        const meta = doc.querySelector('meta[name="viewport"]')?.getAttribute('content') ?? '';
+        const width = /width\s*=\s*([\d.]+)/.exec(meta)?.[1];
+        const height = /height\s*=\s*([\d.]+)/.exec(meta)?.[1];
+        if (width && height) { iframe.style.width = `${width}px`; iframe.style.height = `${height}px`; }
+        await loaded.onZoom({ doc, scale: 1 });
+        if (isCancelled()) return { hits, skipped };
+        const root = doc.querySelector('.textLayer') ?? doc.body;
+        const text = root?.textContent ?? '';
+        if (!text.trim()) { skipped++; continue; }
+        for (const match of text.matchAll(pattern)) {
+          const start = match.index ?? 0;
+          const end = start + match[0].length;
+          const range = textRangeForOffsets(root!, start, end);
+          const locator = range ? pdfLocatorFromRange(doc, range, i) : null;
+          if (!locator) continue;
+          hits.push({
+            anchor: `pdf:${JSON.stringify(locator)}`,
+            before: text.slice(Math.max(0, start - 26), start).replace(/\s+/g, ' ').trimStart(),
+            match: match[0],
+            after: text.slice(end, end + 26).replace(/\s+/g, ' ').trimEnd(),
+          });
+          if (hits.length >= 100) break;
+        }
+        if (hits.length >= 100) break;
+      } catch { skipped++; }
+      finally { iframe?.remove(); }
+    }
+    return { hits, skipped };
   };
   const einkTurns = useRef(0);
   const flash = () => {
@@ -1181,7 +1432,7 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
     {immersive && <button type="button" className="reader-reveal" onClick={() => setChromeVisible(true)} aria-label="显示工具栏"><Icon name="more" size={20} /></button>}
     <header className="reader-bar" hidden={immersive}>
       <button className="icon-button" onClick={() => void close()} aria-label="返回书架"><Icon name="back" size={22} /></button>
-      <div className="reader-title"><strong>{book.title}</strong><span>{formatLabel[book.format] || book.format.toUpperCase()}</span></div>
+      <div className="reader-title"><strong>{book.title}</strong><span>{fixedLayout ? (sectionInfo ? `第 ${sectionInfo.current + 1} 页` : formatLabel[book.format] || book.format.toUpperCase()) : (chapterLabel || formatLabel[book.format] || book.format.toUpperCase())}</span></div>
       <div className="reader-bar-actions">
         <span className="reader-progress">{Math.round(progress * 100)}%</span>
         <button className="icon-button" disabled={!ready} onClick={() => nav('prev')} aria-label="上一页"><Icon name="chevronLeft" size={20} /></button>
@@ -1196,16 +1447,19 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
       {ready && quote && !showTools && !showContents && <div className="reader-selection" role="group" aria-label="选中文本操作"><InkPicker value={inkColor} onChange={setInkColor} /><button disabled={saving} onClick={() => void saveMark('underline')}>划线</button><button onClick={() => setShowTools(true)}>写笔记</button><button onClick={() => changeQuote(null)}>取消</button></div>}
       {showContents && <aside className="reader-tools reader-sheet" aria-label="书籍目录"><span className="sheet-handle" aria-hidden="true" /><h3>目录</h3><Contents items={toc} current={currentHref} jump={href => { void jump(href); setShowContents(false); }} /></aside>}
       {showTools && <aside className="reader-tools reader-sheet" aria-label="阅读工具面板"><span className="sheet-handle" aria-hidden="true" /><h3>阅读工具</h3>
-        {!view.current?.isFixedLayout && <BookSearch pre={textView.current} view={view.current} jump={anchor => {
-          setShowTools(false);
-          changeQuote(null);
-          if (textView.current) revealText(textView.current, anchor);
-          else void jump(anchor);
-        }} />}
-        <button onClick={() => void bookmark()}>添加书签</button>{quote && <blockquote className="reader-quote">{quote.text}</blockquote>}<label>写下此刻的想法<textarea value={noteText} onChange={e => setNoteText(e.target.value)} placeholder="这段内容让我想到…" /></label>{quote && <InkPicker value={inkColor} onChange={setInkColor} />}{quote && <button disabled={saving} onClick={() => void saveMark('underline')}>划线</button>}<button className="secondary" disabled={!noteText.trim() || saving} onClick={() => void saveMark('note')}>保存笔记</button><h4>书签 · {bookmarks.length}</h4>{[...bookmarks].reverse().map(b => <article key={b.id} className="tool-item reader-mark"><button disabled={!b.cfi && book.format !== 'txt'} onClick={() => {
+        <BookSearch pre={textView.current} view={view.current?.isFixedLayout ? null : view.current}
+          search={view.current?.isFixedLayout ? searchFixed : undefined}
+          jump={anchor => {
+            setShowTools(false);
+            changeQuote(null);
+            if (textView.current) revealText(textView.current, anchor);
+            else void jump(anchor);
+          }} />
+        <button onClick={() => void bookmark()}>添加书签</button>{quote && <blockquote className="reader-quote">{quote.text}</blockquote>}<label>写下此刻的想法<textarea value={noteText} onChange={e => setNoteText(e.target.value)} placeholder="这段内容让我想到…" /></label>{quote && <InkPicker value={inkColor} onChange={setInkColor} />}{quote && <button disabled={saving} onClick={() => void saveMark('underline')}>划线</button>}<button className="secondary" disabled={!noteText.trim() || saving} onClick={() => void saveMark('note')}>保存笔记</button><h4>书签 · {bookmarks.length}</h4>{[...bookmarks].reverse().map(b => <article key={b.id} className="tool-item reader-mark"><button disabled={!b.cfi && !b.locator && book.format !== 'txt'} onClick={() => {
         setShowTools(false);
         const pre = textView.current;
         if (pre) { setShowTools(false); changeQuote(null); pre.scrollTop = b.fraction * (pre.scrollHeight - pre.clientHeight); }
+        else if (b.locator) { changeQuote(null); void view.current?.goTo(b.locator.page).catch(() => setError('无法跳转到书签')); }
         else if (b.cfi) void jump(b.cfi);
       }}>{b.text || `${Math.round(b.fraction * 100)}%`}</button>
         <button aria-label={`删除书签：${b.text}`} onClick={async () => {

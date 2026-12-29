@@ -1,7 +1,7 @@
 import { liveQuery } from 'dexie';
 import { useEffect, useMemo, useState } from 'react';
 import { db, deleteAnnotation, deleteBookmark } from './lib/db';
-import type { Annotation, Book, Bookmark } from './types';
+import type { Annotation, Book, Bookmark, PdfLocator } from './types';
 import { dayKey } from './lib/util';
 import { confirmDialog } from './Dialog';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
@@ -84,7 +84,7 @@ export function notesToJson(rows: NoteRow[], books: Book[]): string {
 export function Notes({ books, onOpen }: {
   books: Book[];
   /** Open the book at the annotation/bookmark position. */
-  onOpen?: (bookId: string, anchor: { cfi?: string; fraction?: number }) => void;
+  onOpen?: (bookId: string, anchor: { cfi?: string; fraction?: number; locator?: PdfLocator }) => void;
 }) {
   const [rows, setRows] = useState<NoteRow[] | null>(null);
   const [kind, setKind] = useState<NoteKind>('all');
@@ -146,10 +146,10 @@ export function Notes({ books, onOpen }: {
   };
   const locate = (row: NoteRow) => {
     if (!onOpen) return;
-    if (row.kind === 'bookmark') onOpen(row.bookId, { fraction: row.percent });
+    if (row.kind === 'bookmark') onOpen(row.bookId, { fraction: row.percent, locator: row.source.locator });
     else {
       const mark = row.source as Annotation;
-      onOpen(row.bookId, { cfi: mark.cfi || undefined, fraction: row.percent });
+      onOpen(row.bookId, { cfi: mark.cfi || undefined, fraction: row.percent, locator: mark.locator });
     }
   };
   const exportItems = [

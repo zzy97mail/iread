@@ -5,7 +5,8 @@ export type SearchView = {
   book: { sections: { createDocument?(): Promise<Document> | Document }[] };
   getCFI(index: number, range: Range): string;
 };
-type Hit = { anchor: string; before: string; match: string; after: string };
+export type SearchHit = { anchor: string; before: string; match: string; after: string };
+export type FixedSearchResult = { hits: SearchHit[]; skipped: number };
 const limit = 100;
 
 // Match literal text even across inline tags; map the endpoints back to DOM offsets.
@@ -37,11 +38,13 @@ function* sectionMatches(doc: Document, query: string, view: SearchView, index: 
   });
 }
 
-export function BookSearch({ pre, view, jump }: {
+export function BookSearch({ pre, view, search, jump }: {
   pre: HTMLPreElement | null; view: SearchView | null; jump: (anchor: string) => void;
+  /** Fixed-layout books (PDF) provide their own page-by-page search. */
+  search?: (term: string, isCancelled: () => boolean, onProgress: (message: string) => void) => Promise<FixedSearchResult>;
 }) {
   const [query, setQuery] = useState('');
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [hits, setHits] = useState<SearchHit[]>([]);
   const [status, setStatus] = useState('');
   const job = useRef(0);
   useEffect(() => () => { job.current++; }, []);
@@ -49,18 +52,25 @@ export function BookSearch({ pre, view, jump }: {
     const term = query.trim();
     if (!term) return;
     const token = ++job.current;
-    const found: Hit[] = [];
+    const found: SearchHit[] = [];
     let skipped = 0;
     setHits([]);
     setStatus('正在查找…');
-    const collect = (iterator: Generator<Hit>) => {
+    const collect = (iterator: Generator<SearchHit>) => {
       for (const hit of iterator) {
         found.push(hit);
         if (found.length > limit) break;
       }
     };
     if (pre) collect(matches([pre.textContent ?? ''], term, (_, a, __, b) => textAnchor(a, b)));
-    if (view) {
+    if (search) {
+      try {
+        const result = await search(term, () => token !== job.current, setStatus);
+        if (token !== job.current) return;
+        found.push(...result.hits);
+        skipped += result.skipped;
+      } catch { skipped++; }
+    } else if (view) {
       const sections = view.book.sections;
       for (const [i, section] of sections.entries()) {
         if (token !== job.current) return;
@@ -80,7 +90,7 @@ export function BookSearch({ pre, view, jump }: {
     if (token !== job.current) return;
     setHits(found.slice(0, limit));
     setStatus((found.length > limit ? `仅显示前 ${limit} 处` : found.length ? `找到 ${found.length} 处` : '未找到匹配内容') +
-      (skipped ? `，跳过 ${skipped} 个无法读取的章节` : ''));
+      (skipped ? (search ? `，跳过 ${skipped} 页（可能是扫描版 PDF 或无文本层）` : `，跳过 ${skipped} 个无法读取的章节`) : ''));
   };
   return <section className="book-search">
     <form onSubmit={event => { event.preventDefault(); void run(); }}>

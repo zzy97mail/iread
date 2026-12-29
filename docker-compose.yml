@@ -1,0 +1,26 @@
+services:
+  iread:
+    build: .
+    image: iread:local
+    restart: unless-stopped
+    ports:
+      # 默认只监听本机；对外使用 HTTPS 反向代理，不要直接暴露 HTTP。
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - iread-data:/data
+    environment:
+      IREAD_ADMIN_USER: "admin"
+      # 首次启动前可设置初始管理员密码；不设置则随机生成并只打印在日志中一次。
+      # IREAD_ADMIN_PASSWORD: "replace-with-a-strong-password"
+      IREAD_ALLOW_REGISTER: "true"
+      IREAD_DEFAULT_USER_QUOTA_GB: "10"
+      TZ: "Asia/Shanghai"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8787/api/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  iread-data:

@@ -607,6 +607,14 @@
 .account-row .chevron { color: var(--text-3); flex-shrink: 0; display: inline-flex; }
 .account-row.danger { color: var(--danger); }
 .account-row.danger .row-icon { background: #fff0ef; color: var(--danger); }
+.session-list { list-style: none; margin: 0; padding: 0; }
+.session-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line); }
+.session-item:first-child { border-top: 0; }
+.session-info { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.session-info strong { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 14px; font-weight: 600; }
+.session-info small { color: var(--text-2); font-size: 12px; line-height: 1.4; }
+.session-current { padding: 2px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--text-2); font-size: 11px; font-weight: 500; }
+.session-revoke-all { width: 100%; margin-top: 12px; }
 .account-row:disabled { opacity: .5; cursor: default; }
 .subpage-back {
   display: inline-flex;

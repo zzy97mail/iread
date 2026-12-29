@@ -2,7 +2,7 @@ export type IconName =
   | 'book' | 'notes' | 'stats' | 'user' | 'sync' | 'search' | 'plus'
   | 'settings' | 'admin' | 'lock' | 'logout' | 'back' | 'chevron'
   | 'check' | 'download' | 'trash' | 'edit' | 'chevronLeft' | 'chevronRight'
-  | 'list' | 'expand' | 'collapse' | 'more' | 'upload';
+  | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices';
 
 const paths: Record<IconName, string> = {
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
@@ -29,6 +29,7 @@ const paths: Record<IconName, string> = {
   collapse: '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   upload: '<path d="M12 20V9M8 13l4-4 4 4M5 4h14"/>',
+  devices: '<rect x="3" y="5" width="13" height="10" rx="2"/><path d="M8 19h4M10 15v4"/><rect x="17" y="9" width="4" height="8" rx="1.5"/>',
 };
 
 export function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {
