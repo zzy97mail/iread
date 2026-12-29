@@ -1,0 +1,122 @@
+/* Global night/OLED shell contrast overrides. Imported last so it beats the
+   light mobile defaults while leaving paper/sepia/e-ink untouched. */
+.app-shell.theme-night {
+  --bg: #121212;
+  --surface: #1b1b1b;
+  --surface-soft: #282828;
+  --surface-tint: #202020;
+  --text: #ececec;
+  --text-2: #b3b3b3;
+  --text-3: #858585;
+  --line: #313131;
+  --line-strong: #484848;
+  --accent: #ececec;
+  --accent-600: #ececec;
+  --accent-soft: #303030;
+  --danger: #ff6b6b;
+  --warning: #f5c451;
+  background: #121212;
+  color: #ececec;
+}
+.app-shell.theme-oled {
+  --bg: #000000;
+  --surface: #0d0d0d;
+  --surface-soft: #181818;
+  --surface-tint: #111111;
+  --text: #f2f2f2;
+  --text-2: #a8a8a8;
+  --text-3: #767676;
+  --line: #242424;
+  --line-strong: #363636;
+  --accent: #f2f2f2;
+  --accent-600: #f2f2f2;
+  --accent-soft: #222222;
+  --danger: #ff7a7a;
+  --warning: #f5c451;
+  background: #000000;
+  color: #f2f2f2;
+}
+
+:is(.app-shell.theme-night, .app-shell.theme-oled) .app-nav {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border-bottom-color: var(--line);
+}
+:is(.app-shell.theme-night, .app-shell.theme-oled) .brand-logo,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .primary,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .import-button,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .continue-action {
+  background: var(--accent);
+  color: var(--bg);
+}
+:is(.app-shell.theme-night, .app-shell.theme-oled) .secondary,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .folder-import,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .shelf-search,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .shelf-collection,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .continue-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .auth-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-list,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-row,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .sync-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .settings-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .insight-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .admin-card,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .notes-export button,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .notes-toolbar .search,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .notes-toolbar select,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-panel,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-cards,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-export button,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-report .report-actions select,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-report .report-actions button {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+:is(.app-shell.theme-night, .app-shell.theme-oled) .shelf-search { background: var(--surface-soft); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .auth-shell { background: var(--bg); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .toast { background: var(--text); color: var(--bg); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .profile-card .avatar { background: var(--surface-soft); color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-row { border-bottom-color: var(--line); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-row .row-icon { background: var(--surface-soft); color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-row .chevron { color: var(--text-3); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .setting-select select { background-color: var(--surface-soft); color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .font-list li { border-top-color: var(--line); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .sync-line,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .page-heading .muted,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .section-label,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .profile-card small,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .account-row .row-text small,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .setting-label > small,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .book-meta p,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-card span,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-card small,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-caption,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-help { color: var(--text-2); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .book-tags span { background: var(--surface-soft); color: var(--text-2); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .filter-tabs button { color: var(--text-3); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .filter-tabs button.active { border-bottom-color: var(--text); color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-card strong,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-panel h2,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-card h2 { color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-detail-grid div { background: var(--surface-soft); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-track > span { background: var(--text-2); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-bar { background: var(--text-3); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar button { background: var(--surface-soft); color: var(--text); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar [data-heat="1"] { background: #262626; }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar [data-heat="2"] { background: #343434; }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar [data-heat="3"] { background: #555555; }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar [data-heat="4"] { background: #8b8b8b; color: #111; }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .reading-stats .rs-calendar [data-heat="5"] { background: var(--text); color: var(--bg); }
+:is(.app-shell.theme-night, .app-shell.theme-oled) .conflict-list,
+:is(.app-shell.theme-night, .app-shell.theme-oled) .conflict-item { border-top-color: var(--line); }
+
+@media (max-width: 760px) {
+  :is(.app-shell.theme-night, .app-shell.theme-oled) .primary-nav {
+    border-top-color: var(--line);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+  }
+  :is(.app-shell.theme-night, .app-shell.theme-oled) .primary-nav button { color: var(--text-3); }
+  :is(.app-shell.theme-night, .app-shell.theme-oled) .primary-nav button.active { background: var(--surface-soft); color: var(--text); }
+  :is(.app-shell.theme-night, .app-shell.theme-oled) .notes-toolbar select,
+  :is(.app-shell.theme-night, .app-shell.theme-oled) .notes-toolbar .search { background: var(--surface); }
+}

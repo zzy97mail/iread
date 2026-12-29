@@ -5,6 +5,7 @@ import { dayKey, formatDuration } from './lib/util';
 import type { Annotation, Book, ReadingSession } from './types';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
 import { Icon } from './Icon';
+import { downloadBlob } from './lib/shareCard';
 import './stats.css';
 
 const minute = 60;
@@ -82,7 +83,7 @@ async function loadStats(database: typeof db) {
     database.sessions.toArray(), database.annotations.toArray(),
     database.bookmarks.filter(b => !b.deleted).count(),
   ]);
-  return summarize(sessions, notes, bookmarks);
+  return { ...summarize(sessions, notes, bookmarks), sessions };
 }
 
 function shiftDate(key: string, days: number) {
@@ -124,6 +125,68 @@ function download(name: string, content: string, type: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+type YearReport = {
+  seconds: number;
+  chars: number;
+  notes: number;
+  days: number;
+  readBooks: number;
+  longest: number;
+  monthly: number[];
+  books: Map<string, BookPeriod>;
+  weekdays: number[];
+  hours: number[];
+};
+
+function buildYearReport(sessions: ReadingSession[], dates: Map<string, Period>, year: number): YearReport {
+  const monthly = Array<number>(12).fill(0);
+  const weekdays = Array<number>(7).fill(0);
+  const hours = Array<number>(24).fill(0);
+  const daySeconds = new Map<string, number>();
+  const books = new Map<string, BookPeriod>();
+  const now = Date.now();
+  let seconds = 0, chars = 0;
+  for (const session of sessions) {
+    if (session.deleted || !Number.isFinite(session.activeSeconds) || session.activeSeconds <= 0 ||
+      session.activeSeconds > 86400 || !Number.isFinite(session.startedAt) || session.startedAt > now ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(session.dayKey) || !session.dayKey.startsWith(`${year}-`)) continue;
+    const sessionChars = Number.isFinite(session.chars) ? Math.max(0, Math.round(session.chars ?? 0)) : 0;
+    seconds += session.activeSeconds;
+    chars += sessionChars;
+    const monthIndex = Number(session.dayKey.slice(5, 7)) - 1;
+    if (monthIndex >= 0 && monthIndex < 12) monthly[monthIndex] += session.activeSeconds;
+    daySeconds.set(session.dayKey, (daySeconds.get(session.dayKey) ?? 0) + session.activeSeconds);
+    const book = books.get(session.bookId) ?? { seconds: 0, chars: 0, latest: 0 };
+    book.seconds += session.activeSeconds;
+    book.chars += sessionChars;
+    book.latest = Math.max(book.latest, session.endedAt || session.startedAt);
+    books.set(session.bookId, book);
+    const started = new Date(session.startedAt);
+    if (!Number.isNaN(started.getTime())) {
+      weekdays[(started.getDay() + 6) % 7] += session.activeSeconds;
+      hours[started.getHours()] += session.activeSeconds;
+    }
+  }
+  let notes = 0;
+  for (const [key, value] of dates) {
+    if (key.length === 10 && key.startsWith(`${year}-`)) notes += value.notes;
+  }
+  const activeDays = [...daySeconds].filter(([, value]) => value >= minute).map(([key]) => key).sort();
+  let longest = 0, run = 0, previous = '';
+  for (const key of activeDays) {
+    if (previous) {
+      const gap = (new Date(`${key}T12:00:00`).getTime() - new Date(`${previous}T12:00:00`).getTime()) / 86400000;
+      run = gap === 1 ? run + 1 : 1;
+    } else run = 1;
+    longest = Math.max(longest, run);
+    previous = key;
+  }
+  return {
+    seconds, chars, notes, days: activeDays.length, readBooks: [...books.values()].filter(book => book.seconds >= minute).length,
+    longest, monthly, books, weekdays, hours,
+  };
+}
+
 function Ranking({ period, books, onDetail }: {
   period: Period; books: Book[]; onDetail?: (bookId: string) => void;
 }) {
@@ -159,13 +222,123 @@ function HabitBars({ values, labels, caption }: { values: number[]; labels: stri
   </div>;
 }
 
+function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: {
+  year: number; years: number[]; books: Book[]; sessions: ReadingSession[]; dates: Map<string, Period>;
+  onYear: (year: number) => void; onClose: () => void;
+}) {
+  const report = buildYearReport(sessions, dates, year);
+  const shelf = books.filter(book => !book.deleted);
+  const reportPeriod: Period = { seconds: report.seconds, chars: report.chars, notes: report.notes, books: report.books };
+  const topBooks = [...report.books].sort(([, a], [, b]) => b.seconds - a.seconds).slice(0, 6);
+  const titleOf = (id: string) => books.find(book => book.id === id)?.title || '书架外的书籍';
+  const exportMarkdown = () => {
+    const lines = [
+      `# ${year} 年度阅读报告`, '',
+      `- 阅读时长：${formatDuration(report.seconds)}`,
+      `- 阅读天数：${report.days} 天（最长连续 ${report.longest} 天）`,
+      `- 累计阅读书籍：${report.readBooks} 本`,
+      `- 笔记数量：${report.notes} 条`,
+      `- 阅读字数：${formatCount(report.chars)} 字`, '',
+      '## 月度阅读时长',
+      ...report.monthly.map((value, index) => `- ${index + 1} 月：${formatDuration(value)}`), '',
+      '## 年度书单',
+      ...topBooks.map(([id, book], index) => `${index + 1}. 《${titleOf(id)}》 — ${formatDuration(book.seconds)}`), '',
+      `导出时间：${new Date().toLocaleString('zh-CN')}`,
+    ];
+    download(`iread-report-${year}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+  };
+  const saveImage = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080; canvas.height = 1440;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#fbfaf6'; ctx.fillRect(0, 0, 1080, 1440);
+    const margin = 90;
+    ctx.fillStyle = '#111111'; ctx.fillRect(margin, 116, 10, 110);
+    ctx.fillStyle = '#1c1c1c'; ctx.font = '700 56px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    ctx.fillText(`${year} 年度阅读报告`, margin + 30, 116);
+    ctx.fillStyle = '#77736b'; ctx.font = '28px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('iRead · 一年读过的书与时间', margin + 30, 194);
+    const stats: [string, string][] = [
+      ['阅读时长', formatDuration(report.seconds)],
+      ['阅读天数', `${report.days} 天`],
+      ['累计阅读', `${report.readBooks} 本`],
+      ['笔记', `${report.notes} 条`],
+      ['阅读字数', `${formatCount(report.chars)} 字`],
+      ['最长连续', `${report.longest} 天`],
+    ];
+    stats.forEach(([label, value], index) => {
+      const col = index % 3, row = Math.floor(index / 3);
+      const x = margin + col * 300, y = 330 + row * 130;
+      ctx.fillStyle = '#77736b'; ctx.font = '26px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+      ctx.fillText(label, x, y);
+      ctx.fillStyle = '#1c1c1c'; ctx.font = '700 40px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+      ctx.fillText(value, x, y + 42);
+    });
+    const maxMonth = Math.max(...report.monthly, 1);
+    const chartX = margin, chartY = 640, chartW = 900, chartH = 260;
+    ctx.fillStyle = '#77736b'; ctx.font = '30px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('月度阅读时长', chartX, 590);
+    report.monthly.forEach((value, index) => {
+      const width = chartW / 12;
+      const height = Math.max(value > 0 ? 6 : 0, value / maxMonth * chartH);
+      ctx.fillStyle = '#111111';
+      ctx.fillRect(chartX + index * width + 14, chartY + chartH - height, width - 28, height);
+      ctx.fillStyle = '#77736b'; ctx.font = '20px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+      ctx.fillText(`${index + 1}`, chartX + index * width + width / 2 - 5, chartY + chartH + 14);
+    });
+    ctx.fillStyle = '#1c1c1c'; ctx.font = '700 32px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    ctx.fillText('年度书单', margin, 1010);
+    ctx.font = '28px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    topBooks.forEach(([id, book], index) => {
+      const title = titleOf(id);
+      ctx.fillStyle = '#1c1c1c'; ctx.fillText(`${index + 1}. ${title.length > 22 ? `${title.slice(0, 22)}…` : title}`, margin, 1068 + index * 46);
+      ctx.textAlign = 'right'; ctx.fillStyle = '#77736b'; ctx.fillText(formatDuration(book.seconds), 1080 - margin, 1068 + index * 46); ctx.textAlign = 'left';
+    });
+    ctx.fillStyle = '#77736b'; ctx.font = '24px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    ctx.fillText(`导出时间：${new Date().toLocaleDateString('zh-CN')}`, margin, 1370);
+    ctx.fillStyle = '#111111'; ctx.font = '700 28px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'; ctx.textAlign = 'right'; ctx.fillText('iRead', 1080 - margin, 1370); ctx.textAlign = 'left';
+    canvas.toBlob(blob => { if (blob) downloadBlob(blob, `iread-report-${year}.png`); }, 'image/png');
+  };
+  const hourBuckets = Array.from({ length: 6 }, (_, index) => report.hours.slice(index * 4, index * 4 + 4).reduce((sum, value) => sum + value, 0));
+  return <section className="page-content reading-stats reading-report">
+    <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={onClose}><Icon name="back" size={16} />返回统计</button></div>
+    <div className="page-heading">
+      <div><h1>{year} 年度阅读报告</h1><p className="muted">这一年的阅读时间、习惯与书单</p></div>
+      <div className="report-actions">
+        <select aria-label="报告年份" value={year} onChange={event => onYear(Number(event.target.value))}>
+          {years.map(item => <option key={item} value={item}>{item} 年</option>)}
+        </select>
+        <button type="button" onClick={saveImage}>保存图片</button>
+        <button type="button" onClick={exportMarkdown}>导出 Markdown</button>
+      </div>
+    </div>
+    <div className="rs-cards report-cards">
+      <div className="rs-card rs-total"><span>年度阅读时长</span><strong>{formatDuration(report.seconds)}</strong><small>{year} 年累计</small></div>
+      <div className="rs-card"><span>阅读天数</span><strong>{report.days} 天</strong><small>最长连续 {report.longest} 天</small></div>
+      <div className="rs-card"><span>累计阅读书籍</span><strong>{report.readBooks} 本</strong><small>按满 1 分钟计入</small></div>
+      <div className="rs-card"><span>笔记数量</span><strong>{report.notes} 条</strong><small>划线、想法与书签</small></div>
+      <div className="rs-card"><span>阅读字数</span><strong>{formatCount(report.chars)} 字</strong><small>按阅读进度估算</small></div>
+    </div>
+    {!report.seconds && !report.notes && <p className="rs-empty">这一年还没有阅读记录。</p>}
+    <section className="rs-panel"><div className="rs-row"><h2>月度阅读时长</h2><small className="rs-caption">{year} 年</small></div>
+      <HabitBars values={report.monthly} labels={report.monthly.map((_, i) => `${i + 1}`)} caption={`${year} 年月度阅读时长`} /></section>
+    <section className="rs-panel rs-habits"><div className="rs-row"><h2>阅读习惯</h2><small className="rs-caption">{year} 年</small></div>
+      <div className="rs-habit-grid"><div><h3>星期</h3><HabitBars values={report.weekdays} labels={weekdays} caption={`${year} 年按星期的阅读时长`} /></div>
+        <div><h3>时段</h3><HabitBars values={hourBuckets} labels={['0-4', '4-8', '8-12', '12-16', '16-20', '20-24']} caption={`${year} 年按时段的阅读时长`} /></div></div></section>
+    <section className="rs-panel"><div className="rs-row"><h2>年度书单</h2></div><Ranking period={reportPeriod} books={shelf} /></section>
+  </section>;
+}
+
 export function Stats({ books }: { books: Book[] }) {
-  const [data, setData] = useState<ReturnType<typeof summarize> | null>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof loadStats>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
   const [selected, setSelected] = useState(today);
   const [range, setRange] = useState<Range>('all');
   const [detailId, setDetailId] = useState('');
+  const [reportYear, setReportYear] = useState<number | null>(null);
   const mobile = useIsMobile();
   const database = db;
   useEffect(() => {
@@ -236,10 +409,23 @@ export function Stats({ books }: { books: Book[] }) {
       icon: <Icon name="download" size={18} />, disabled: !hasData, onSelect: exportJson,
     },
   ];
+  const currentYear = Number(today.slice(0, 4));
+  const reportYears = [...new Set([
+    ...data.sessions.filter(session => !session.deleted && /^\d{4}-\d{2}-\d{2}$/.test(session.dayKey)).map(session => session.dayKey.slice(0, 4)),
+    ...[...dates.keys()].filter(key => key.length >= 4 && /^\d{4}/.test(key)).map(key => key.slice(0, 4)),
+    String(currentYear),
+  ])].map(Number).filter(year => Number.isInteger(year)).sort((a, b) => b - a);
+  const reportItems = [{
+    label: '年度报告', hint: '生成的年度阅读总结、图片和 Markdown',
+    icon: <Icon name="stats" size={18} />, onSelect: () => setReportYear(currentYear),
+  }];
+  if (reportYear !== null) return <AnnualReport year={reportYear} years={reportYears} books={books}
+    sessions={data.sessions} dates={dates} onYear={setReportYear} onClose={() => setReportYear(null)} />;
 
   return <section className="page-content reading-stats">
     <div className="page-heading"><h1>阅读统计</h1>
-      {mobile ? <ActionsMenu label="统计操作" title="统计操作" sections={[{ title: '导出', items: exportItems }]} /> : <div className="rs-export">
+      {mobile ? <ActionsMenu label="统计操作" title="统计操作" sections={[{ title: '报告', items: reportItems }, { title: '导出', items: exportItems }]} /> : <div className="rs-export">
+        <button onClick={() => setReportYear(currentYear)}>年度报告</button>
         <button disabled={!hasData} onClick={exportCsv}>导出 CSV</button>
         <button disabled={!hasData} onClick={exportJson}>导出 JSON</button>
       </div>}

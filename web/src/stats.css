@@ -128,6 +128,17 @@
   color: var(--rs-muted);
   font-size: 12px;
 }
+.reading-report .report-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.reading-report .report-actions select {
+  height: 36px; padding: 0 26px 0 12px;
+  border: 1px solid var(--rs-border); border-radius: 9px;
+  background: var(--rs-paper); color: var(--rs-ink); font-size: 13px;
+}
+.reading-report .report-actions button {
+  min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--rs-border); border-radius: 999px;
+  background: var(--rs-paper); color: var(--rs-muted); font-size: 12px;
+}
 .reading-stats .rs-detail,
 .reading-stats .rs-habits { margin-top: 14px; }
 .reading-stats .rs-detail-grid {
@@ -187,6 +198,9 @@
 
 @media (max-width: 760px) {
   .reading-stats .page-heading { align-items: flex-start; }
+  .reading-report .report-actions { width: 100%; justify-content: flex-start; }
+  .reading-report .report-actions select,
+  .reading-report .report-actions button { min-height: 40px; }
   .reading-stats .rs-export button { min-height: 34px; padding: 0 12px; border: 0; border-radius: 12px; background: #fff; color: #666; font-size: 12px; }
   .reading-stats .rs-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; padding: 8px 6px; border: 1px solid transparent; border-radius: 20px; background: #fff; }
   .reading-stats .rs-panel { padding: 16px; border: 0; border-radius: 20px; background: #fff; }

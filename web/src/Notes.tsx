@@ -1,11 +1,13 @@
 import { liveQuery } from 'dexie';
 import { useEffect, useMemo, useState } from 'react';
+import { strToU8, zipSync } from 'fflate';
 import { db, deleteAnnotation, deleteBookmark } from './lib/db';
-import type { Annotation, Book, Bookmark, PdfLocator } from './types';
+import type { Annotation, Book, Bookmark, PdfLocator, ReaderSettings } from './types';
 import { dayKey } from './lib/util';
 import { confirmDialog } from './Dialog';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
 import { Icon } from './Icon';
+import { shareCard } from './lib/shareCard';
 import './notes.css';
 
 type NoteKind = 'all' | 'mark' | 'note' | 'bookmark';
@@ -81,8 +83,64 @@ export function notesToJson(rows: NoteRow[], books: Book[]): string {
   }, null, 2);
 }
 
-export function Notes({ books, onOpen }: {
+function safeFileName(name: string) {
+  return name.replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 80) || '未知书籍';
+}
+
+/** Build an Obsidian-friendly vault: one Markdown file per book plus an index. */
+export function notesToObsidianZip(rows: NoteRow[], books: Book[]): Uint8Array {
+  const titles = new Map(books.map(book => [book.id, book]));
+  const byBook = new Map<string, NoteRow[]>();
+  for (const row of rows) {
+    if (!byBook.has(row.bookId)) byBook.set(row.bookId, []);
+    byBook.get(row.bookId)!.push(row);
+  }
+  const files: Record<string, Uint8Array> = {};
+  const used = new Set<string>();
+  for (const [bookId, items] of byBook) {
+    const book = titles.get(bookId);
+    const title = book?.title || '未知书籍';
+    let name = safeFileName(title);
+    if (used.has(name)) name = `${name}-${bookId.slice(-4)}`;
+    used.add(name);
+    const lines = [
+      '---',
+      `title: ${JSON.stringify(title)}`,
+      `author: ${JSON.stringify(book?.author || '未知作者')}`,
+      `bookId: ${JSON.stringify(bookId)}`,
+      `exportedAt: ${JSON.stringify(new Date().toISOString())}`,
+      'tags: [iRead]',
+      '---',
+      '',
+      `# ${title}`,
+      '',
+    ];
+    for (const item of items.sort((a, b) => a.createdAt - b.createdAt)) {
+      const label = item.kind === 'bookmark' ? '书签' : item.kind === 'note' ? '想法' : '划线';
+      const source = item.source;
+      const location = source.locator ? `第 ${source.locator.page + 1} 页` : '';
+      lines.push(`## ${label} · ${new Date(item.createdAt).toLocaleDateString('zh-CN')}`, '');
+      const meta = [item.chapter, location, item.percent != null ? `${Math.round(item.percent * 100)}%` : ''].filter(Boolean).join(' · ');
+      if (meta) lines.push(`> ${meta}`, '');
+      if (item.text) lines.push(item.text.replace(/\r?\n/g, '  \n'), '');
+      if (item.note && item.note !== item.text) lines.push(`**想法**：${item.note}`, '');
+    }
+    files[`books/${name}.md`] = strToU8(lines.join('\n'));
+  }
+  files['README.md'] = strToU8([
+    '# iRead 笔记库',
+    '',
+    `导出时间：${new Date().toLocaleString('zh-CN')}`,
+    `包含 ${rows.length} 条笔记、划线、想法和书签。`,
+    '',
+    '将 `books/` 目录复制到 Obsidian 库中即可使用。',
+  ].join('\n'));
+  return zipSync(files, { level: 6 });
+}
+
+export function Notes({ books, theme, onOpen }: {
   books: Book[];
+  theme?: ReaderSettings['theme'];
   /** Open the book at the annotation/bookmark position. */
   onOpen?: (bookId: string, anchor: { cfi?: string; fraction?: number; locator?: PdfLocator }) => void;
 }) {
@@ -124,12 +182,12 @@ export function Notes({ books, onOpen }: {
     (kind === 'all' || r.kind === kind) && (bookId === 'all' || r.bookId === bookId) &&
     (!query.trim() || `${r.text}\n${r.note ?? ''}\n${r.chapter ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())));
 
-  const download = (name: string, content: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([content], { type }));
+  const download = (name: string, content: BlobPart | Uint8Array, type: string, message = `已导出 ${shown.length} 条笔记`) => {
+    const url = URL.createObjectURL(new Blob([content as BlobPart], { type }));
     const a = document.createElement('a');
     a.href = url; a.download = name; a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice(`已导出 ${shown.length} 条笔记`);
+    setNotice(message);
   };
 
   const remove = async (row: NoteRow) => {
@@ -143,6 +201,19 @@ export function Notes({ books, onOpen }: {
       if (row.kind === 'bookmark') await deleteBookmark(row.key);
       else await deleteAnnotation(row.key);
     } catch { setFailed(true); }
+  };
+  const share = async (row: NoteRow) => {
+    const book = books.find(item => item.id === row.bookId);
+    const source = row.source;
+    const label = row.kind === 'bookmark' ? '书签' : row.kind === 'note' ? '想法' : '书摘';
+    const location = source.locator ? `第 ${source.locator.page + 1} 页` : row.chapter || (row.percent != null ? `${Math.round(row.percent * 100)}%` : undefined);
+    const result = await shareCard({
+      title: book?.title || '未知书籍', author: book?.author, cover: book?.cover,
+      text: row.text || row.note || row.chapter || '书签', note: row.note, label, location,
+      date: row.createdAt, color: (source as Annotation).color,
+    }, theme);
+    if (result === 'downloaded') setNotice('已生成分享卡片');
+    else if (result === 'shared') setNotice('已打开系统分享');
   };
   const locate = (row: NoteRow) => {
     if (!onOpen) return;
@@ -168,6 +239,11 @@ export function Notes({ books, onOpen }: {
       icon: <Icon name="download" size={18} />, disabled: !shown.length,
       onSelect: () => download('iread-notes.json', notesToJson(shown, books), 'application/json;charset=utf-8'),
     },
+    {
+      label: '导出 Obsidian 库', hint: shown.length ? '每本书生成一个 Markdown，打包为 zip' : '当前筛选没有可导出的笔记',
+      icon: <Icon name="download" size={18} />, disabled: !shown.length,
+      onSelect: () => download(`iread-obsidian-${dayKey(Date.now())}.zip`, notesToObsidianZip(shown, books), 'application/zip', '已导出 Obsidian 库'),
+    },
   ];
 
   return <section className="page-content notes-page">
@@ -177,6 +253,7 @@ export function Notes({ books, onOpen }: {
         <button disabled={!shown.length} onClick={() => exportItems[0].onSelect()}>导出 Markdown</button>
         <button disabled={!shown.length} onClick={() => exportItems[1].onSelect()}>导出 CSV</button>
         <button disabled={!shown.length} onClick={() => exportItems[2].onSelect()}>导出 JSON</button>
+        <button disabled={!shown.length} onClick={() => exportItems[3].onSelect()}>导出 Obsidian</button>
       </div>}
     </div>
     <div className="notes-toolbar">
@@ -201,6 +278,7 @@ export function Notes({ books, onOpen }: {
           <span>{dayKey(r.createdAt)}</span>
           <span className="note-actions">
             {onOpen && <button className="note-locate" onClick={() => locate(r)}>查看原文</button>}
+            <button onClick={() => void share(r)}>分享</button>
             <button aria-label="删除笔记" onClick={() => void remove(r)}>删除</button>
           </span></div>
         {r.text && <blockquote>{r.text}</blockquote>}

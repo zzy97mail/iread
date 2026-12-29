@@ -1,6 +1,16 @@
 # iRead
 
-iRead 是自托管的个人阅读器。当前为 0.13.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+iRead 是自托管的个人阅读器。当前为 0.14.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+
+### 0.14.0 更新摘要
+
+- 阅读统计新增「年度报告」：年度时长、天数、连续阅读、书单、月度趋势、星期/时段分布，可保存 PNG 长图或导出 Markdown。
+- 笔记和阅读器标注新增「分享」：本地 Canvas 生成书摘卡片 PNG，支持系统分享（浏览器支持时）或直接下载；提供五套主题配色。
+- 笔记导出新增 Obsidian 库 zip：每本书一个带 frontmatter、划线、想法、章节和位置的 Markdown。
+- 新增系统 TTS：可朗读选中文本或当前章节/页面，播放时暂停阅读计时，不计入统计。
+- 手机端书籍卡片操作收进「更多」面板；书架支持两列、三列、紧凑布局并记住选择；页面切换记住滚动位置；选区浮条适配 visualViewport。
+- 夜间和 OLED 主题现在覆盖整个应用壳，不再只影响阅读器正文。
+- 新增 `content-smoke` 测试；现有测试合计 15 组在 Chromium 和 Firefox 运行。
 
 ### 0.13.0 更新摘要
 
@@ -33,7 +43,7 @@ iRead 是自托管的个人阅读器。当前为 0.13.0 预览版：Go 服务端
 ## 直接试用（x86-64）
 
 - **Windows**：将压缩包完整解压到可写目录，双击 `Start-iRead.cmd`。保持终端窗口打开，停止时按 Ctrl+C。也可在 PowerShell 中执行 `./iread-windows-amd64.exe -data ./data`。
-- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.13.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
+- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.14.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
 - **Docker / Compose**：在仓库根目录执行 `docker compose up -d --build`，然后访问 <http://127.0.0.1:8787>。数据保存在 `iread-data` 卷；初始管理员密码用 `docker compose logs iread` 查看，或在首次启动前设置 `IREAD_ADMIN_PASSWORD`。Compose 默认只映射到本机回环地址，外部访问请配置 HTTPS 反向代理。
 - **打开阅读器**：在同一台电脑访问 <http://127.0.0.1:8787>。初始管理员是 `admin`，随机密码只在首次启动时打印，首次登录必须改密并重新登录。建议用单独的普通账号阅读。默认开放注册，每个账号默认配额 10 GiB，可在管理控制台调整。
 - **在其他设备阅读**：只需部署一套服务端。默认仅监听回环地址；在同主机配置 HTTPS 反向代理至 `127.0.0.1:8787`，从各设备访问同一 HTTPS 地址。请使用独立域名的根路径，勿直接暴露 HTTP 服务。更换数据目录或服务器时请换用独立浏览器配置文件，避免旧本地缓存与新账号 ID 混用。
@@ -76,7 +86,7 @@ pnpm run build:server
 go test ./...
 ```
 
-在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书、手机端布局与更多面板、PDF 标注/搜索、设备会话与登录限流等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
+在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书、手机端布局与更多面板、PDF 标注/搜索、设备会话与登录限流、年度报告/分享卡片/Obsidian 导出/TTS 等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
 
 ## 当前范围
 
@@ -84,7 +94,7 @@ go test ./...
 - TXT 走纯文本滚动阅读；EPUB、PDF、MOBI/AZW3、FB2/FBZ、CBZ 由 Foliate 适配。格式已接入不等于所有变体均通过兼容性测试。
 - 在 Chromium 和 Firefox（Playwright Firefox 162）上已验证完整冒烟测试；TXT 和流式 EPUB 验证搜索、选区标注、定位及 TXT 跨会话恢复划线。TXT 选区使用字符位置，划线回显需要 CSS Custom Highlight API；普通阅读进度和书签仍按滚动比例定位。固定版式 PDF 支持页码进度、选区标注、书签和文本层搜索，锚点为页码 + 归一化坐标；扫描版 PDF 没有文本层时无法选字或搜索。
 - 原创 PDF、CBZ、FB2、FBZ 双页样例均验证了导入、正文显示、前后翻页及重开续读；PDF 的标注、书签、搜索和笔记跳转也有浏览器测试。PDF 运行库按需加载，不能承诺首次断网打开。MOBI、AZW3 已用本仓库 `web/fixtures` 中的原创样书验证导入和正文渲染；更多变体仍需实测。
-- 已测试离线恢复、窄屏布局、管理流程、游客模式、同步冲突、备份恢复、自助注销、PDF 标注/搜索、设备会话撤销与登录限流。Android、文石 Leaf5、海信 A5、真实 AList/S3 环境仍需验收；Docker 镜像构建在本次交付环境没有 Docker，未执行容器构建验证。
+- 已测试离线恢复、窄屏布局、管理流程、游客模式、同步冲突、备份恢复、自助注销、PDF 标注/搜索、设备会话撤销与登录限流、年度报告、分享卡片、Obsidian 导出和系统 TTS。Android、文石 Leaf5、海信 A5、真实 AList/S3 环境仍需验收；Docker 镜像构建验证已按优先级后移，当前环境没有 Docker，未执行容器构建。
 - 原生安装客户端、管理台在线存储迁移和直连仍未交付。设计文档是目标架构，不是已实现功能清单。
 
 ## 版本规则

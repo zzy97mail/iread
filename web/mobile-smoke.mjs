@@ -32,6 +32,7 @@ try {
   await shelfSheet.getByRole('button', { name: /导入文件夹/ }).waitFor();
   await shelfSheet.getByRole('button', { name: /新建合集/ }).waitFor();
   await shelfSheet.getByRole('group', { name: '排序方式' }).waitFor();
+  await shelfSheet.getByRole('group', { name: '书架布局' }).waitFor();
 
   // Import from the sheet.
   const chooserPromise = page.waitForEvent('filechooser');
@@ -41,6 +42,20 @@ try {
   await page.getByText('已导入 1 本书', { exact: true }).waitFor();
   await page.getByText('手机测试', { exact: true }).first().waitFor();
   await page.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });
+
+  // Book cards move edit/status/remove into a per-book sheet on phones.
+  await page.getByRole('button', { name: '更多操作：手机测试', exact: true }).click();
+  const bookSheet = page.getByRole('dialog', { name: '书籍操作' });
+  await bookSheet.waitFor();
+  await bookSheet.getByRole('button', { name: /编辑书籍信息/ }).waitFor();
+  await bookSheet.getByRole('button', { name: /标为已读/ }).waitFor();
+  await bookSheet.getByRole('button', { name: /从书架移除/ }).waitFor();
+  await bookSheet.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await shelfMore.click();
+  await page.getByRole('group', { name: '书架布局' }).getByRole('button', { name: '三列', exact: true }).click();
+  await page.locator('.shelf-layout-three').waitFor();
+  assert.equal(await page.locator('.book-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 3, 'three-column shelf layout');
 
   // Create a collection through the prompt dialog, then delete it through the confirm dialog.
   await shelfMore.click();

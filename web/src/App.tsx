@@ -22,6 +22,7 @@ import { useDataTools } from './DataTools';
 import { confirmDialog, promptDialog, DialogHost } from './Dialog';
 import { Sheet, SheetSectionList, type SheetSection } from './Sheet';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
+import { shareCard } from './lib/shareCard';
 
 type Page = 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -47,6 +48,19 @@ export default function App() {
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
+  const scrollPositions = useRef<Record<string, number>>({});
+  const savePageScroll = () => { scrollPositions.current[page] = window.scrollY; };
+  const restorePageScroll = (delay = 0) => {
+    const top = scrollPositions.current[page] ?? 0;
+    requestAnimationFrame(() => window.scrollTo(0, top));
+    if (delay) window.setTimeout(() => window.scrollTo(0, top), delay);
+  };
+  const goPage = (next: Page) => {
+    if (next === page) { window.scrollTo({ top: 0 }); return; }
+    savePageScroll();
+    setPage(next);
+  };
+  useEffect(() => { restorePageScroll(100); }, [page]);
   const [toast, setToast] = useState('');
   const [booting, setBooting] = useState(() => !!getToken());
   const [bootError, setBootError] = useState('');
@@ -204,7 +218,7 @@ export default function App() {
   if (guest && !user && authOpen) return <AuthScreen onAuthed={finishAuth} onGuest={() => setAuthOpen(false)} guest />;
   if (user && (user.mustChangePassword || changingPassword)) return <PasswordChange onDone={resetSession} onCancel={() => void signOut()} />;
   if (!settings) return null;
-  if (reading) return <Reader {...reading} onClose={() => { setReading(null); void load(); }} />;
+  if (reading) return <Reader {...reading} onClose={() => { setReading(null); void load(); restorePageScroll(120); }} />;
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
     ? ({ '--ui-font': fontStack(settings.uiFont) } as CSSProperties) : undefined;
 
@@ -256,13 +270,13 @@ export default function App() {
   const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
   return <div className={`app-shell theme-${settings.theme}`} style={uiStyle}>
     <header className="app-nav">
-      <button type="button" className="brand" onClick={() => setPage('shelf')} aria-label="iRead 书架">
+      <button type="button" className="brand" onClick={() => goPage('shelf')} aria-label="iRead 书架">
         <span className="brand-logo"><Icon name="book" size={18} /></span>
         <span className="brand-name">iRead</span>
       </button>
       <nav className="primary-nav" aria-label="主导航">
         {navItems.map(item => <button key={item.key} type="button" className={activeNav === item.key ? 'active' : ''}
-          aria-label={item.aria} aria-current={activeNav === item.key ? 'page' : undefined} onClick={() => setPage(item.key)}>
+          aria-label={item.aria} aria-current={activeNav === item.key ? 'page' : undefined} onClick={() => goPage(item.key)}>
           <Icon name={item.icon} size={19} /><span>{item.label}</span>
         </button>)}
       </nav>
@@ -270,7 +284,7 @@ export default function App() {
         <button className="sync-button" disabled={syncState.running && !offline} onClick={() => void sync()}>
           {syncLabel}
         </button>
-        <button type="button" className="avatar-button" aria-label="账户与设置" onClick={() => setPage('me')}>
+        <button type="button" className="avatar-button" aria-label="账户与设置" onClick={() => goPage('me')}>
           {user ? user.username.slice(0, 1).toUpperCase() : '本'}
         </button>
       </div>
@@ -279,26 +293,28 @@ export default function App() {
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
       {page === 'shelf' && <Shelf books={books} onImport={handleImport} onOpen={book => {
         if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
+        savePageScroll();
         setReading({ book, settings });
       }} reload={load} notify={setToast} offline={offline} importItems={importItems} onRetryImports={retryImports} onDismissImports={() => setImportItems([])} />}
-      {page === 'notes' && <Notes books={books} onOpen={(bookId, anchor) => {
+      {page === 'notes' && <Notes books={books} theme={settings.theme} onOpen={(bookId, anchor) => {
         const book = books.find(b => b.id === bookId);
         if (!book) return setToast('找不到这本书，可能已移出书架');
         if (book.source === 'server') return setToast('请先在书架下载这本书，再定位原文');
         if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
+        savePageScroll();
         setReading({ book, settings, anchor });
       }} />}
       {page === 'stats' && <Stats books={books} />}
-      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={() => setPage('settings')}
-        onAdmin={() => setPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
+      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={() => goPage('settings')}
+        onAdmin={() => goPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
         notify={setToast} onDeleteAccount={() => void deleteCurrentAccount()} />}
       {page === 'settings' && <>
-        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => setPage('me')}><Icon name="back" size={16} />返回我的</button></div>
+        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
         <Settings settings={settings} fonts={fonts} onSave={patch => { setSettings(prev => prev ? { ...prev, ...patch } : prev); void saveSettings(patch).catch(() => { setToast('设置保存失败'); void getSettings().then(setSettings); }); }}
           onFontsChanged={async () => { try { setFonts(await ensureFontsLoaded()); } catch { setToast('无法读取字体'); } }} notify={setToast} />
       </>}
       {page === 'admin' && user && user.isAdmin && !offline && <>
-        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => setPage('me')}><Icon name="back" size={16} />返回我的</button></div>
+        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
         <Admin user={user} />
       </>}
     </main>
@@ -323,7 +339,18 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [cardMenu, setCardMenu] = useState<Book | null>(null);
+  const [layout, setLayout] = useState<'two' | 'three' | 'compact'>(() => {
+    try {
+      const saved = localStorage.getItem('iread.shelfLayout');
+      return saved === 'three' || saved === 'compact' ? saved : 'two';
+    } catch { return 'two'; }
+  });
   const mobile = useIsMobile();
+  const changeLayout = (next: 'two' | 'three' | 'compact') => {
+    setLayout(next);
+    try { localStorage.setItem('iread.shelfLayout', next); } catch { /* localStorage may be unavailable */ }
+  };
   useEffect(() => { void listCollections().then(setCollections).catch(() => setCollections([])); }, [books]);
   useEffect(() => {
     let cancelled = false;
@@ -471,7 +498,7 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
       ],
     },
   ];
-  return <section className={`page-content shelf-page${dragging ? ' is-dragging' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+  return <section className={`page-content shelf-page shelf-layout-${layout}${dragging ? ' is-dragging' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
     <div className="page-heading shelf-heading">
       <div>
         <h1>我的书架</h1>
@@ -485,6 +512,13 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
           <div className="sheet-segments" role="group" aria-label="排序方式">
             {([['recent', '最近阅读'], ['added', '添加时间'], ['title', '书名']] as const).map(([key, label]) =>
               <button key={key} type="button" aria-pressed={sort === key} className={sort === key ? 'active' : ''} onClick={() => { setSort(key); setMenuOpen(false); }}>{label}</button>)}
+          </div>
+        </section>
+        <section className="sheet-section">
+          <h3>显示</h3>
+          <div className="sheet-segments" role="group" aria-label="书架布局">
+            {([['two', '两列'], ['three', '三列'], ['compact', '紧凑']] as const).map(([key, label]) =>
+              <button key={key} type="button" aria-pressed={layout === key} className={layout === key ? 'active' : ''} onClick={() => { changeLayout(key); setMenuOpen(false); }}>{label}</button>)}
           </div>
         </section>
       </ActionsMenu> : <div className="shelf-heading-actions">
@@ -566,11 +600,36 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
           <div className="book-meta"><h3 title={book.title}>{book.title}</h3><p>{book.author}</p>
             {(book.tags?.length ?? 0) > 0 && <div className="book-tags">{book.tags!.slice(0, 3).map(tag => <span key={tag}>{tag}</span>)}</div>}
             {remote ? <button className="download-book" disabled={offline || !!busy} onClick={() => void download(book)}>{busy === book.id ? '下载中…' : offline ? '未下载' : `下载 · ${formatBytes(book.size)}`}</button> :
-              <button className="tiny-button" onClick={async () => { await setBookStatus(book.id, book.status === 'finished' ? 'reading' : 'finished'); await reload(); }}>{book.status === 'finished' ? '标为在读' : '标为已读'}</button>}
-            <div className="book-foot"><span>{formatDate(book.lastOpenedAt)}</span><button disabled={!!busy} className="tiny-button" onClick={() => setEditing({ book, title: book.title, author: book.author, cover: book.cover, tags: (book.tags ?? []).join('，') })}>编辑</button><button disabled={!!busy} className="tiny-button" onClick={() => void remove(book)}>移除</button></div>
+              !mobile && <button className="tiny-button" onClick={async () => { await setBookStatus(book.id, book.status === 'finished' ? 'reading' : 'finished'); await reload(); }}>{book.status === 'finished' ? '标为在读' : '标为已读'}</button>}
+            {mobile ? <button type="button" className="book-more" aria-label={`更多操作：${book.title}`} onClick={() => setCardMenu(book)}><Icon name="more" size={18} /></button> :
+              <div className="book-foot"><span>{formatDate(book.lastOpenedAt)}</span><button disabled={!!busy} className="tiny-button" onClick={() => setEditing({ book, title: book.title, author: book.author, cover: book.cover, tags: (book.tags ?? []).join('，') })}>编辑</button><button disabled={!!busy} className="tiny-button" onClick={() => void remove(book)}>移除</button></div>}
           </div>
         </article>;
       })}</div>}
+    {cardMenu && <Sheet title="书籍操作" onClose={() => setCardMenu(null)}>
+      <p className="sheet-book-name">《{cardMenu.title}》</p>
+      <SheetSectionList onClose={() => setCardMenu(null)} sections={[{
+        title: '操作',
+        items: [
+          ...(cardMenu.source === 'server' ? [{
+            label: '下载到本机', hint: offline ? '离线时不可用' : '下载后可在离线时阅读',
+            icon: <Icon name="download" size={18} />, disabled: offline || !!busy, onSelect: () => void download(cardMenu),
+          }] : []),
+          {
+            label: '编辑书籍信息', hint: '书名、作者、封面与标签', icon: <Icon name="edit" size={18} />,
+            onSelect: () => setEditing({ book: cardMenu, title: cardMenu.title, author: cardMenu.author, cover: cardMenu.cover, tags: (cardMenu.tags ?? []).join('，') }),
+          },
+          {
+            label: cardMenu.status === 'finished' ? '标为在读' : '标为已读', hint: '更新书架阅读状态', icon: <Icon name="check" size={18} />,
+            onSelect: () => { void setBookStatus(cardMenu.id, cardMenu.status === 'finished' ? 'reading' : 'finished').then(reload); },
+          },
+          {
+            label: '从书架移除', hint: '本机副本也会删除，云端文件需要彻底删除', icon: <Icon name="trash" size={18} />, danger: true,
+            onSelect: () => void remove(cardMenu),
+          },
+        ],
+      }]} />
+    </Sheet>}
     {dragging && <div className="drop-overlay" aria-hidden="true"><div className="drop-card"><Icon name="download" size={30} /><strong>松开以导入书籍</strong><small>支持 EPUB、PDF、TXT、MOBI、AZW3、FB2、CBZ</small></div></div>}
   </section>;
 }
@@ -1029,6 +1088,8 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
   const [quote, setQuote] = useState<SelectionQuote | null>(null);
   const [saving, setSaving] = useState(false);
   const [inkColor, setInkColor] = useState<string>('gold');
+  const [speaking, setSpeaking] = useState(false);
+  const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
   const scanned = useRef(0);
   const searchLocator = useRef<PdfLocator | null>(null);
   const refreshPdfMarks = (list = marks.current) => {
@@ -1038,7 +1099,7 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
       if (content.doc) paintPdfMarks(content.doc, list, dark, eink, searchLocator.current);
     }
   };
-  const clock = useReadingClock(book.id, ready && !showTools && !showContents, settings.idleTimeout, () => scanned.current);
+  const clock = useReadingClock(book.id, ready && !showTools && !showContents && !speaking, settings.idleTimeout, () => scanned.current);
   const { interact } = clock;
   const changeQuote = (value: SelectionQuote | null) => { selection.current = value; setQuote(value); };
   const lastProgress = useRef(0);
@@ -1272,6 +1333,63 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
     });
     setBookmarks(v => [...v, bm]);
   };
+  const stopTTS = () => {
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+  };
+  const speakTTS = () => {
+    if (!ttsSupported) return;
+    const synth = window.speechSynthesis;
+    let text = quote?.text.trim() ?? '';
+    if (!text) {
+      const pre = textView.current;
+      if (pre) {
+        const all = pre.textContent ?? '';
+        const current = toc.find(item => item.href === currentHref);
+        const index = current ? toc.indexOf(current) : -1;
+        const next = index >= 0 && toc[index + 1]?.href?.startsWith('txt:') ? Number(toc[index + 1].href!.slice(4)) : all.length;
+        const start = current?.href?.startsWith('txt:') ? Number(current.href.slice(4)) : 0;
+        text = all.slice(start, next);
+      } else {
+        const docs = view.current?.renderer.getContents?.()?.map(content => content.doc).filter(Boolean) ?? [];
+        text = docs.map(doc => doc!.body?.textContent ?? '').join('\n');
+        if (!text.trim()) text = currentDoc.current?.body?.textContent ?? '';
+      }
+    }
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    synth.cancel();
+    const chunks = text.match(/[\s\S]{1,1600}/g) ?? [text];
+    setSpeaking(true);
+    for (const [index, chunk] of chunks.entries()) {
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      utterance.lang = /[\u3400-\u9fff]/.test(text) ? 'zh-CN' : 'en-US';
+      utterance.rate = 1;
+      if (index === chunks.length - 1) {
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+      }
+      synth.speak(utterance);
+    }
+  };
+  useEffect(() => () => window.speechSynthesis?.cancel(), []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const update = () => {
+      const bottom = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      document.documentElement.style.setProperty('--iread-vv-bottom', `${bottom}px`);
+    };
+    update();
+    viewport?.addEventListener('resize', update);
+    viewport?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      viewport?.removeEventListener('resize', update);
+      viewport?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      document.documentElement.style.removeProperty('--iread-vv-bottom');
+    };
+  }, []);
   const saveMark = async (type: 'underline' | 'note') => {
     const selected = selection.current;
     const note = noteText.trim();
@@ -1337,6 +1455,13 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
       } catch { return; }
     }
     return view.current?.goTo(target)?.catch(() => setError('无法跳转到此位置'));
+  };
+  const shareAnnotation = async (mark: Annotation) => {
+    const location = mark.locator ? `第 ${mark.locator.page + 1} 页` : mark.chapter || (mark.percent != null ? `${Math.round(mark.percent * 100)}%` : undefined);
+    await shareCard({
+      title: book.title, author: book.author, cover: book.cover, text: mark.text, note: mark.note,
+      label: mark.type === 'note' ? '想法' : '书摘', location, date: mark.createdAt, color: mark.color,
+    }, settings.theme);
   };
   const searchFixed = async (term: string, isCancelled: () => boolean, onProgress: (message: string) => void): Promise<FixedSearchResult> => {
     const sections = view.current?.book.sections ?? [];
@@ -1434,6 +1559,7 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
       <button className="icon-button" onClick={() => void close()} aria-label="返回书架"><Icon name="back" size={22} /></button>
       <div className="reader-title"><strong>{book.title}</strong><span>{fixedLayout ? (sectionInfo ? `第 ${sectionInfo.current + 1} 页` : formatLabel[book.format] || book.format.toUpperCase()) : (chapterLabel || formatLabel[book.format] || book.format.toUpperCase())}</span></div>
       <div className="reader-bar-actions">
+        {speaking && <button type="button" className="tts-stop" onClick={stopTTS}>停止朗读</button>}
         <span className="reader-progress">{Math.round(progress * 100)}%</span>
         <button className="icon-button" disabled={!ready} onClick={() => nav('prev')} aria-label="上一页"><Icon name="chevronLeft" size={20} /></button>
         <button className="icon-button" disabled={!ready} onClick={() => nav('next')} aria-label="下一页"><Icon name="chevronRight" size={20} /></button>
@@ -1444,7 +1570,7 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
     </header>
     <div className="reader-body"><div ref={host} className="reader-canvas" />
       {(!ready || error) && <div className="reader-loading" role={error ? 'alert' : 'status'}>{error || '正在加载书籍…'}</div>}
-      {ready && quote && !showTools && !showContents && <div className="reader-selection" role="group" aria-label="选中文本操作"><InkPicker value={inkColor} onChange={setInkColor} /><button disabled={saving} onClick={() => void saveMark('underline')}>划线</button><button onClick={() => setShowTools(true)}>写笔记</button><button onClick={() => changeQuote(null)}>取消</button></div>}
+      {ready && quote && !showTools && !showContents && <div className="reader-selection" role="group" aria-label="选中文本操作"><InkPicker value={inkColor} onChange={setInkColor} /><button disabled={saving} onClick={() => void saveMark('underline')}>划线</button><button onClick={() => setShowTools(true)}>写笔记</button>{ttsSupported && <button onClick={() => speaking ? stopTTS() : speakTTS()}>{speaking ? '停止朗读' : '朗读'}</button>}<button onClick={() => changeQuote(null)}>取消</button></div>}
       {showContents && <aside className="reader-tools reader-sheet" aria-label="书籍目录"><span className="sheet-handle" aria-hidden="true" /><h3>目录</h3><Contents items={toc} current={currentHref} jump={href => { void jump(href); setShowContents(false); }} /></aside>}
       {showTools && <aside className="reader-tools reader-sheet" aria-label="阅读工具面板"><span className="sheet-handle" aria-hidden="true" /><h3>阅读工具</h3>
         <BookSearch pre={textView.current} view={view.current?.isFixedLayout ? null : view.current}
@@ -1455,6 +1581,8 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
             if (textView.current) revealText(textView.current, anchor);
             else void jump(anchor);
           }} />
+        <button type="button" disabled={!ttsSupported} onClick={() => speaking ? stopTTS() : speakTTS()}>{speaking ? '停止朗读' : quote ? '朗读选中文字' : '朗读本章'}</button>
+        {!ttsSupported && <small className="muted">当前浏览器不支持系统朗读。</small>}
         <button onClick={() => void bookmark()}>添加书签</button>{quote && <blockquote className="reader-quote">{quote.text}</blockquote>}<label>写下此刻的想法<textarea value={noteText} onChange={e => setNoteText(e.target.value)} placeholder="这段内容让我想到…" /></label>{quote && <InkPicker value={inkColor} onChange={setInkColor} />}{quote && <button disabled={saving} onClick={() => void saveMark('underline')}>划线</button>}<button className="secondary" disabled={!noteText.trim() || saving} onClick={() => void saveMark('note')}>保存笔记</button><h4>书签 · {bookmarks.length}</h4>{[...bookmarks].reverse().map(b => <article key={b.id} className="tool-item reader-mark"><button disabled={!b.cfi && !b.locator && book.format !== 'txt'} onClick={() => {
         setShowTools(false);
         const pre = textView.current;
@@ -1472,6 +1600,7 @@ function Reader({ book, settings, onClose, anchor }: { book: Book; settings: Rea
           else if (a.cfi) { setShowTools(false); void jump(a.cfi); }
         }}>{a.text}</button>
         {a.note && a.note !== a.text && <p>{a.note}</p>}
+        <button type="button" onClick={() => void shareAnnotation(a)} aria-label={`生成分享卡片：${a.text}`}>分享</button>
         <button type="button" onClick={() => void removeMark(a)} aria-label={`删除标注：${a.text}`}>删除</button>
       </article>)}</aside>}
     </div>

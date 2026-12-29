@@ -410,6 +410,7 @@
 .download-book { font-weight: 600; }
 .book-foot { display: flex; justify-content: space-between; align-items: center; gap: 4px; color: var(--text-3); font-size: 11px; margin-top: 4px; }
 .book-foot .tiny-button { min-height: 24px; padding: 2px 4px; font-size: 11px; }
+.sheet-book-name { margin: 0 0 4px; padding: 0 10px; color: var(--text-2); font-size: 13px; }
 .empty-state {
   padding: 72px 20px;
   text-align: center;
@@ -846,6 +847,24 @@
   .book-card .cover { border-radius: 10px; }
   .book-meta h3 { font-size: 15px; }
   .book-meta p { color: #888; }
+  .book-more { align-self: flex-start; display: inline-grid; place-items: center; width: 36px; height: 36px; margin-top: 8px; border-radius: 50%; background: var(--surface); color: var(--text-2); }
+  .shelf-layout-three .book-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 10px; }
+  .shelf-layout-three .book-card .cover { padding: 8px; }
+  .shelf-layout-three .cover span { font-size: 26px; }
+  .shelf-layout-three .book-meta { padding-top: 8px; }
+  .shelf-layout-three .book-meta h3 { font-size: 13px; }
+  .shelf-layout-three .book-meta p { font-size: 11px; }
+  .shelf-layout-three .book-tags { display: none; }
+  .shelf-layout-three .book-more { width: 32px; height: 32px; margin-top: 4px; }
+  .shelf-layout-compact .book-grid { grid-template-columns: 1fr; gap: 12px; }
+  .shelf-layout-compact .book-card { flex-direction: row; align-items: center; gap: 12px; padding: 10px; border-radius: 16px; background: var(--surface); }
+  .shelf-layout-compact .book-card .cover { flex: 0 0 64px; width: 64px; height: auto; padding: 4px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+  .shelf-layout-compact .cover span { font-size: 22px; }
+  .shelf-layout-compact .cover small { display: none; }
+  .shelf-layout-compact .book-meta { flex: 1; min-width: 0; padding-top: 0; }
+  .shelf-layout-compact .book-meta h3 { font-size: 15px; }
+  .shelf-layout-compact .book-tags { margin-bottom: 4px; }
+  .shelf-layout-compact .book-more { margin-left: auto; margin-top: 0; }
   .book-tags span { background: #ededed; color: #666; }
   .import-queue, .meta-editor { border: 0; border-radius: 20px; }
   .auth-shell { background: #f4f4f4; }
