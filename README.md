@@ -1,6 +1,14 @@
 # iRead
 
-iRead 是自托管的个人阅读器。当前为 0.14.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+iRead 是自托管的个人阅读器。当前为 0.15.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+
+### 0.15.0 更新摘要
+
+- 服务端同步历史支持按保留期压缩（默认 90 天，可用 `IREAD_SYNC_RETENTION_DAYS` 调整，`0` 关闭）；清理旧 `changes` 时保留当前状态和墓碑。
+- 旧游标客户端会自动收到 `snapshotRequired` 并分页拉取当前快照，再从快照边界继续增量同步；同步游标不会因清理回退。
+- 同步面板显示待同步数量、同步游标、已下载书籍和离线外壳缓存状态，支持重新全量同步和清理过期冲突。
+- 本地同步冲突记录超过 30 天自动清理；Service Worker 更新后提示刷新页面。
+- 新增 `reliability-smoke` 测试；现有测试合计 16 组。
 
 ### 0.14.0 更新摘要
 
@@ -43,7 +51,7 @@ iRead 是自托管的个人阅读器。当前为 0.14.0 预览版：Go 服务端
 ## 直接试用（x86-64）
 
 - **Windows**：将压缩包完整解压到可写目录，双击 `Start-iRead.cmd`。保持终端窗口打开，停止时按 Ctrl+C。也可在 PowerShell 中执行 `./iread-windows-amd64.exe -data ./data`。
-- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.14.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
+- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.15.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
 - **Docker / Compose**：在仓库根目录执行 `docker compose up -d --build`，然后访问 <http://127.0.0.1:8787>。数据保存在 `iread-data` 卷；初始管理员密码用 `docker compose logs iread` 查看，或在首次启动前设置 `IREAD_ADMIN_PASSWORD`。Compose 默认只映射到本机回环地址，外部访问请配置 HTTPS 反向代理。
 - **打开阅读器**：在同一台电脑访问 <http://127.0.0.1:8787>。初始管理员是 `admin`，随机密码只在首次启动时打印，首次登录必须改密并重新登录。建议用单独的普通账号阅读。默认开放注册，每个账号默认配额 10 GiB，可在管理控制台调整。
 - **在其他设备阅读**：只需部署一套服务端。默认仅监听回环地址；在同主机配置 HTTPS 反向代理至 `127.0.0.1:8787`，从各设备访问同一 HTTPS 地址。请使用独立域名的根路径，勿直接暴露 HTTP 服务。更换数据目录或服务器时请换用独立浏览器配置文件，避免旧本地缓存与新账号 ID 混用。
@@ -74,7 +82,7 @@ go run . -addr 127.0.0.1:8787 -data ./data
 
 `go build -o iread-server .` 可以生成内嵌前端的可执行文件（Windows 上可将输出命名为 `iread-server.exe`）。必须先构建 Web 资源再编译 Go。项目许可证为 AGPL-3.0-only，第三方组件保留各自许可证。向其他人提供网络服务时，请同时提供该版本对应源码。
 
-首次部署可用 `IREAD_ADMIN_PASSWORD` 指定初始密码、`IREAD_ALLOW_REGISTER=false` 关闭自助注册；后者已在管理台保存时以数据库为准。`IREAD_STORAGE` 默认为 `local`，也有 `webdav` 与 `s3` 适配器。更改此配置**不会迁移原文件**，请勿对已有书库直接切换。首版建议选择本地磁盘。
+首次部署可用 `IREAD_ADMIN_PASSWORD` 指定初始密码、`IREAD_ALLOW_REGISTER=false` 关闭自助注册；后者已在管理台保存时以数据库为准。`IREAD_STORAGE` 默认为 `local`，也有 `webdav` 与 `s3` 适配器。`IREAD_SYNC_RETENTION_DAYS` 控制服务端同步历史保留天数（默认 90，`0` 关闭压缩）；长期离线超过保留期的客户端会自动全量快照重同步。更改此配置**不会迁移原文件**，请勿对已有书库直接切换。首版建议选择本地磁盘。
 
 ## 验证
 
@@ -86,7 +94,7 @@ pnpm run build:server
 go test ./...
 ```
 
-在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书、手机端布局与更多面板、PDF 标注/搜索、设备会话与登录限流、年度报告/分享卡片/Obsidian 导出/TTS 等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
+在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书、手机端布局与更多面板、PDF 标注/搜索、设备会话与登录限流、年度报告/分享卡片/Obsidian 导出/TTS、同步诊断与离线缓存等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
 
 ## 当前范围
 
@@ -94,7 +102,7 @@ go test ./...
 - TXT 走纯文本滚动阅读；EPUB、PDF、MOBI/AZW3、FB2/FBZ、CBZ 由 Foliate 适配。格式已接入不等于所有变体均通过兼容性测试。
 - 在 Chromium 和 Firefox（Playwright Firefox 162）上已验证完整冒烟测试；TXT 和流式 EPUB 验证搜索、选区标注、定位及 TXT 跨会话恢复划线。TXT 选区使用字符位置，划线回显需要 CSS Custom Highlight API；普通阅读进度和书签仍按滚动比例定位。固定版式 PDF 支持页码进度、选区标注、书签和文本层搜索，锚点为页码 + 归一化坐标；扫描版 PDF 没有文本层时无法选字或搜索。
 - 原创 PDF、CBZ、FB2、FBZ 双页样例均验证了导入、正文显示、前后翻页及重开续读；PDF 的标注、书签、搜索和笔记跳转也有浏览器测试。PDF 运行库按需加载，不能承诺首次断网打开。MOBI、AZW3 已用本仓库 `web/fixtures` 中的原创样书验证导入和正文渲染；更多变体仍需实测。
-- 已测试离线恢复、窄屏布局、管理流程、游客模式、同步冲突、备份恢复、自助注销、PDF 标注/搜索、设备会话撤销与登录限流、年度报告、分享卡片、Obsidian 导出和系统 TTS。Android、文石 Leaf5、海信 A5、真实 AList/S3 环境仍需验收；Docker 镜像构建验证已按优先级后移，当前环境没有 Docker，未执行容器构建。
+- 已测试离线恢复、窄屏布局、管理流程、游客模式、同步冲突、同步诊断与离线缓存、备份恢复、自助注销、PDF 标注/搜索、设备会话撤销与登录限流、年度报告、分享卡片、Obsidian 导出和系统 TTS。Android、文石 Leaf5、海信 A5、真实 AList/S3 环境仍需验收；Docker 镜像构建验证已按优先级后移，当前环境没有 Docker，未执行容器构建。
 - 原生安装客户端、管理台在线存储迁移和直连仍未交付。设计文档是目标架构，不是已实现功能清单。
 
 ## 版本规则

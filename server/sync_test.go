@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newSyncTestServer(t *testing.T) (*Server, *UserRow) {
@@ -47,6 +48,8 @@ func syncRequest(t *testing.T, srv *Server, u *UserRow, method, path string, bod
 	w := httptest.NewRecorder()
 	if strings.HasPrefix(path, "/api/sync/push") {
 		srv.handleSyncPush(w, r)
+	} else if strings.HasPrefix(path, "/api/sync/snapshot") {
+		srv.handleSyncSnapshot(w, r)
 	} else {
 		srv.handleSyncPull(w, r)
 	}
@@ -143,6 +146,133 @@ func TestSyncPullIncrementalFilterAndCursor(t *testing.T) {
 	}
 	if len(page.Changes) != 1 || page.Changes[0].ID != "item-2" || page.HasMore {
 		t.Fatalf("second filtered page = %+v, want final progress item", page)
+	}
+}
+
+func TestSyncCompactionAndSnapshot(t *testing.T) {
+	srv, u := newSyncTestServer(t)
+	changes := []SyncChange{
+		{Kind: "progress", ID: "old-1", HLC: "1-a", Data: json.RawMessage(`{"position":1}`)},
+		{Kind: "annotation", ID: "old-2", HLC: "2-a", Data: json.RawMessage(`{"text":"old"}`), Deleted: true},
+		{Kind: "progress", ID: "new-1", HLC: "3-a", Data: json.RawMessage(`{"position":3}`)},
+		{Kind: "bookshelf", ID: "new-2", HLC: "4-a", Data: json.RawMessage(`{"title":"new"}`)},
+	}
+	for _, change := range changes {
+		w := syncRequest(t, srv, u, http.MethodPost, "/api/sync/push", map[string]any{"changes": []SyncChange{change}})
+		if w.Code != http.StatusOK {
+			t.Fatalf("push %s status = %d: %s", change.ID, w.Code, w.Body)
+		}
+	}
+	old := time.Now().Add(-100 * 24 * time.Hour).UnixMilli()
+	if _, err := srv.store.db.Exec(`UPDATE changes SET updated_at=? WHERE id IN ('old-1','old-2')`, old); err != nil {
+		t.Fatal(err)
+	}
+	before := srv.store.maxSeq()
+	marker, removed, err := srv.store.compactChanges(90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marker != 2 || removed != 2 {
+		t.Fatalf("compaction marker=%d removed=%d, want marker 2 and 2 removed", marker, removed)
+	}
+	var remaining int
+	if err := srv.store.db.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 2 {
+		t.Fatalf("remaining changes = %d, want 2", remaining)
+	}
+	if got := srv.store.maxSeq(); got != before {
+		t.Fatalf("maxSeq after compaction = %d, want durable %d", got, before)
+	}
+
+	// A cursor before the removed prefix must reload the snapshot, while the
+	// exact compaction boundary can continue with the remaining change log.
+	var pull struct {
+		Seq              int64        `json:"seq"`
+		SnapshotRequired bool         `json:"snapshotRequired"`
+		Changes          []SyncChange `json:"changes"`
+	}
+	w := syncRequest(t, srv, u, http.MethodGet, "/api/sync/pull?since=0&limit=500", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &pull); err != nil {
+		t.Fatal(err)
+	}
+	if !pull.SnapshotRequired || pull.Seq != before || len(pull.Changes) != 0 {
+		t.Fatalf("old cursor pull = %+v, want snapshot at durable seq %d", pull, before)
+	}
+	w = syncRequest(t, srv, u, http.MethodGet, fmt.Sprintf("/api/sync/pull?since=%d&limit=500", marker), nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &pull); err != nil {
+		t.Fatal(err)
+	}
+	if pull.SnapshotRequired || len(pull.Changes) != 2 {
+		t.Fatalf("boundary pull = %+v, want the two remaining changes", pull)
+	}
+
+	// Snapshot is paginated by kind/id and retains tombstones from removed history.
+	var snapshot struct {
+		Changes  []SyncChange `json:"changes"`
+		HasMore  bool         `json:"hasMore"`
+		NextKind string       `json:"nextKind"`
+		NextID   string       `json:"nextId"`
+	}
+	path := "/api/sync/snapshot?limit=2"
+	first := syncRequest(t, srv, u, http.MethodGet, path, nil)
+	if err := json.Unmarshal(first.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Changes) != 2 || !snapshot.HasMore || snapshot.NextKind == "" || snapshot.NextID == "" {
+		t.Fatalf("first snapshot page = %+v, want two items and a cursor", snapshot)
+	}
+	seen := map[string]SyncChange{}
+	for _, change := range snapshot.Changes {
+		seen[change.ID] = change
+	}
+	path = "/api/sync/snapshot?limit=2&afterKind=" + url.QueryEscape(snapshot.NextKind) + "&afterId=" + url.QueryEscape(snapshot.NextID)
+	second := syncRequest(t, srv, u, http.MethodGet, path, nil)
+	if err := json.Unmarshal(second.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Changes) != 2 || snapshot.HasMore {
+		t.Fatalf("second snapshot page = %+v, want final two items", snapshot)
+	}
+	for _, change := range snapshot.Changes {
+		seen[change.ID] = change
+	}
+	if len(seen) != 4 || !seen["old-2"].Deleted || seen["old-1"].ID == "" {
+		t.Fatalf("snapshot items = %+v, want all four items including tombstone", seen)
+	}
+
+	// New changes continue after the durable sequence, never reusing an old seq.
+	newer := SyncChange{Kind: "progress", ID: "after-compaction", HLC: "5-a", Data: json.RawMessage(`{"position":5}`)}
+	w = syncRequest(t, srv, u, http.MethodPost, "/api/sync/push", map[string]any{"changes": []SyncChange{newer}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("push after compaction status = %d: %s", w.Code, w.Body)
+	}
+	if got := srv.store.maxSeq(); got <= before {
+		t.Fatalf("maxSeq after a new change = %d, want greater than %d", got, before)
+	}
+}
+
+func TestSyncCompactionCanBeDisabled(t *testing.T) {
+	srv, u := newSyncTestServer(t)
+	change := SyncChange{Kind: "progress", ID: "keep-me", HLC: "1-a", Data: json.RawMessage(`{}`)}
+	w := syncRequest(t, srv, u, http.MethodPost, "/api/sync/push", map[string]any{"changes": []SyncChange{change}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("push status = %d", w.Code)
+	}
+	if _, err := srv.store.db.Exec(`UPDATE changes SET updated_at=?`, time.Now().Add(-200*24*time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	marker, removed, err := srv.store.compactChanges(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := srv.store.db.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if marker != 0 || removed != 0 || count != 1 {
+		t.Fatalf("retention=0 marker=%d removed=%d count=%d, want no compaction", marker, removed, count)
 	}
 }
 

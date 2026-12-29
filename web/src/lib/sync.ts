@@ -1,5 +1,5 @@
 import { db } from './db';
-import { ApiError, getToken, pull, push, uploadBlob, listBlobs, downloadBlob, type SyncChange } from './api';
+import { ApiError, getToken, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, type SyncChange } from './api';
 import { getDeviceId, nextHlc, seedHlc, sha256Hex } from './util';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReadingSession, ReaderSettings } from '../types';
 import { SETTINGS_META_KEY, getSettings } from './db';
@@ -33,6 +33,55 @@ export function getSyncState(): SyncState { return state; }
 async function cursor(): Promise<number> {
   const row = await db.meta.get(PULL_CURSOR_KEY);
   return row ? Number(row.value) || 0 : 0;
+}
+
+const CONFLICT_TTL = 30 * 24 * 60 * 60 * 1000;
+
+/** Count local rows that still need to be uploaded. */
+export async function pendingChangeCount(): Promise<number> {
+  const [books, progress, annotations, bookmarks, sessions, collections, fonts] = await Promise.all([
+    db.books.filter(row => !!row.dirty).count(),
+    db.progress.filter(row => !!row.dirty).count(),
+    db.annotations.filter(row => !!row.dirty).count(),
+    db.bookmarks.filter(row => !!row.dirty).count(),
+    db.sessions.filter(row => !!row.dirty).count(),
+    db.collections.filter(row => !!row.dirty).count(),
+    db.fonts.filter(row => !!row.dirty).count(),
+  ]);
+  let count = books + progress + annotations + bookmarks + sessions + collections + fonts;
+  const setting = await db.meta.get('sync:setting:' + SETTINGS_META_KEY);
+  if (setting) {
+    try {
+      const parsed = JSON.parse(setting.value) as { dirty?: boolean };
+      if (parsed.dirty !== false) count++;
+    } catch { /* malformed setting metadata is ignored */ }
+  }
+  return count;
+}
+
+/** Expire old conflict records; unresolved conflicts can still be resolved manually. */
+export async function pruneConflictRecords(now = Date.now()): Promise<number> {
+  const rows = await db.meta.filter(row => row.key.startsWith('conflict:')).toArray();
+  let removed = 0;
+  for (const row of rows) {
+    try {
+      const conflict = JSON.parse(row.value) as { at?: number };
+      if (!Number.isFinite(conflict.at) || now - (conflict.at ?? 0) > CONFLICT_TTL) {
+        await db.meta.delete(row.key);
+        removed++;
+      }
+    } catch {
+      await db.meta.delete(row.key);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+/** Clear the pull cursor and let the server send a snapshot or replay the log. */
+export async function fullResync() {
+  await db.meta.put({ key: PULL_CURSOR_KEY, value: '0' });
+  return syncNow({ why: 'full' });
 }
 
 // ---------- PUSH ----------
@@ -363,6 +412,7 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
   emit({ running: true, lastError: null, unauthorized: false });
   let pulled = 0, pushed = 0, rejectedCount = 0;
   try {
+    await pruneConflictRecords().catch(() => undefined);
     const failures = await syncFiles();
     // push in batches
     const dirty = await collectDirty();
@@ -394,8 +444,30 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
     }
     // pull loop
     let since = await cursor();
+    let snapshotPasses = 0;
     for (;;) {
       const res = await pull(since, 500);
+      if (res.snapshotRequired) {
+        if (++snapshotPasses > 3) throw new Error('同步快照多次重试失败，请稍后再试');
+        let afterKind = '';
+        let afterId = '';
+        for (;;) {
+          const page = await pullSnapshot(afterKind, afterId, 500);
+          if (page.changes.length) {
+            await applyRemote(page.changes);
+            pulled += page.changes.length;
+          }
+          if (!page.hasMore) break;
+          if (!page.nextKind && !page.nextId) throw new Error('同步快照分页未前进，请重试');
+          afterKind = page.nextKind;
+          afterId = page.nextId;
+        }
+        // Items may have changed while the snapshot was read; the changes
+        // after this boundary will be pulled on the next iteration.
+        since = res.seq;
+        await db.meta.put({ key: PULL_CURSOR_KEY, value: String(since) });
+        continue;
+      }
       if (res.hasMore && res.seq <= since) throw new Error('同步游标未前进，请重试');
       if (res.changes.length) {
         await applyRemote(res.changes);

@@ -4,7 +4,7 @@ import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, clearAllLocalData, db, deleteAnnotation, deleteBook, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
 import { ApiError, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
-import { dismissConflict, fetchBookFile, getSyncState, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
+import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, PdfLocator, PdfRect, ReaderSettings, UserInfo } from './types';
 import { decodeText, formatBytes, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
@@ -61,6 +61,11 @@ export default function App() {
     setPage(next);
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
+  useEffect(() => {
+    const updated = () => setToast('新版本已就绪，刷新页面后生效');
+    window.addEventListener('iread:updated', updated);
+    return () => window.removeEventListener('iread:updated', updated);
+  }, []);
   const [toast, setToast] = useState('');
   const [booting, setBooting] = useState(() => !!getToken());
   const [bootError, setBootError] = useState('');
@@ -869,6 +874,9 @@ function conflictPreview(data: unknown, deleted?: boolean) {
 function SyncCenter({ state, offline, books, onSync }: { state: SyncState; offline: boolean; books: Book[]; onSync: () => void }) {
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState<number | null>(null);
+  const [syncCursor, setSyncCursor] = useState<number | null>(null);
+  const [cacheState, setCacheState] = useState('正在检查离线缓存…');
   useEffect(() => {
     const sub = liveQuery(async () => {
       const rows = await db.meta.filter(row => row.key.startsWith('conflict:')).toArray();
@@ -880,6 +888,24 @@ function SyncCenter({ state, offline, books, onSync }: { state: SyncState; offli
     }).subscribe({ next: setConflicts, error: () => undefined });
     return () => sub.unsubscribe();
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void pendingChangeCount().then(count => { if (!cancelled) setPending(count); }).catch(() => undefined);
+      void db.meta.get('sync:cursor').then(row => { if (!cancelled) setSyncCursor(row ? Number(row.value) || 0 : 0); }).catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [state.lastSyncedAt, state.running, books.length]);
+  useEffect(() => {
+    if (!('caches' in window)) { setCacheState('浏览器不支持离线缓存查询'); return; }
+    let cancelled = false;
+    void caches.keys().then(keys => {
+      if (!cancelled) setCacheState(keys.some(key => key.startsWith('iread-web-')) ? '离线应用外壳已缓存' : '离线外壳尚未缓存');
+    }).catch(() => { if (!cancelled) setCacheState('无法读取离线缓存'); });
+    return () => { cancelled = true; };
+  }, [state.running]);
   const keepLocal = async (conflict: SyncConflict) => {
     try {
       await resolveConflictKeepLocal(conflict);
@@ -897,7 +923,16 @@ function SyncCenter({ state, offline, books, onSync }: { state: SyncState; offli
       <button type="button" className="secondary" disabled={offline || state.running} onClick={onSync}>{state.running ? '同步中…' : '立即同步'}</button>
     </div>
     <p className="sync-line">{state.lastError ? `同步失败：${state.lastError}` : offline ? '离线中，联网后会自动同步' : state.lastSyncedAt ? `上次同步 ${new Date(state.lastSyncedAt).toLocaleString('zh-CN')}` : '尚未同步'}</p>
+    <p className="sync-line sync-muted">待同步 {pending ?? '…'} 条 · 游标 {syncCursor ?? '…'} · 已下载 {books.filter(book => !book.deleted && book.source === 'local').length} 本 · {cacheState}</p>
     {state.rejected > 0 && <p className="sync-line sync-muted">最近一次同步收到 {state.rejected} 条服务器拒绝</p>}
+    <div className="sync-actions">
+      <button type="button" className="secondary" disabled={offline || state.running} onClick={() => void fullResync().then(result => {
+        setNotice(result.lastError ? `全量同步失败：${result.lastError}` : '已重新全量同步');
+      })}>重新全量同步</button>
+      <button type="button" className="secondary" onClick={() => void pruneConflictRecords().then(removed => {
+        setNotice(removed ? `已清理 ${removed} 条过期冲突` : '没有过期冲突');
+      })}>清理过期冲突</button>
+    </div>
     {conflicts.length > 0 && <div className="conflict-list">
       <h3>同步冲突 <small>{conflicts.length} 条</small></h3>
       {conflicts.map(conflict => <article className="conflict-item" key={`${conflict.kind}:${conflict.id}`}>

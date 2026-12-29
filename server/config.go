@@ -12,28 +12,29 @@ import (
 
 // Config holds runtime configuration sourced from flags + environment.
 type Config struct {
-	Addr            string
-	DataDir         string
-	DBPath          string
-	WebDir          string
-	AdminUser       string
-	AdminPassword   string
-	AllowRegister   bool
-	DefaultQuotaGB  int64
-	StorageBackend  string // local | webdav | s3
-	StorageLocalDir string
-	WebDAVBaseURL   string
-	WebDAVUser      string
-	WebDAVPass      string
-	WebDAVPrefix    string
-	S3Endpoint      string
-	S3Bucket        string
-	S3AccessKey     string
-	S3SecretKey     string
-	S3Region        string
-	S3UseSSL        bool
-	DirectMode      string // proxy | direct
-	PresignEnabled  bool
+	Addr              string
+	DataDir           string
+	DBPath            string
+	WebDir            string
+	AdminUser         string
+	AdminPassword     string
+	AllowRegister     bool
+	DefaultQuotaGB    int64
+	StorageBackend    string // local | webdav | s3
+	StorageLocalDir   string
+	WebDAVBaseURL     string
+	WebDAVUser        string
+	WebDAVPass        string
+	WebDAVPrefix      string
+	S3Endpoint        string
+	S3Bucket          string
+	S3AccessKey       string
+	S3SecretKey       string
+	S3Region          string
+	S3UseSSL          bool
+	DirectMode        string // proxy | direct
+	PresignEnabled    bool
+	SyncRetentionDays int64
 }
 
 func envOr(key, def string) string {
@@ -76,6 +77,7 @@ func loadConfig() *Config {
 	flag.StringVar(&c.AdminPassword, "admin-password", envOr("IREAD_ADMIN_PASSWORD", ""), "initial administrator password; empty = random, printed to log once")
 	flag.Int64Var(&c.DefaultQuotaGB, "quota-gb", envInt64("IREAD_DEFAULT_USER_QUOTA_GB", 10), "default per-user quota in GB")
 	flag.StringVar(&c.StorageBackend, "storage", envOr("IREAD_STORAGE", "local"), "blob backend: local | webdav | s3")
+	flag.Int64Var(&c.SyncRetentionDays, "sync-retention-days", envInt64("IREAD_SYNC_RETENTION_DAYS", 90), "sync history retention in days; 0 disables compaction")
 	flag.Parse()
 
 	abs, err := filepath.Abs(c.DataDir)

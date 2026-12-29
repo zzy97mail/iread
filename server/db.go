@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -274,8 +275,88 @@ func (s *Store) pullChanges(userID int64, since int64, limit int) ([]SyncChange,
 
 func (s *Store) maxSeq() int64 {
 	var seq sql.NullInt64
-	_ = s.db.QueryRow(`SELECT MAX(seq) FROM changes`).Scan(&seq)
+	if err := s.db.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name='changes'`).Scan(&seq); err != nil {
+		_ = s.db.QueryRow(`SELECT MAX(seq) FROM changes`).Scan(&seq)
+	}
 	return seq.Int64
+}
+
+func (s *Store) compactedSeq() int64 {
+	value, _ := strconv.ParseInt(s.getSetting("sync_compacted_seq", "0"), 10, 64)
+	return value
+}
+
+// compactChanges removes a contiguous prefix of the change log older than the
+// retention window. Clients whose cursor falls before the removed prefix must
+// reload the current snapshot instead of reading the change log.
+func (s *Store) compactChanges(retentionDays int64) (int64, int64, error) {
+	current := s.compactedSeq()
+	if retentionDays <= 0 {
+		return current, 0, nil
+	}
+	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).UnixMilli()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return current, 0, err
+	}
+	defer tx.Rollback()
+	var cutoffSeq int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM changes WHERE updated_at < ?`, cutoff).Scan(&cutoffSeq); err != nil {
+		return current, 0, err
+	}
+	if cutoffSeq <= 0 || cutoffSeq <= current {
+		return current, 0, nil
+	}
+	result, err := tx.Exec(`DELETE FROM changes WHERE seq <= ?`, cutoffSeq)
+	if err != nil {
+		return current, 0, err
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		"sync_compacted_seq", strconv.FormatInt(cutoffSeq, 10)); err != nil {
+		return current, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return current, 0, err
+	}
+	removed, _ := result.RowsAffected()
+	return cutoffSeq, removed, nil
+}
+
+func (s *Store) snapshotItems(userID int64, afterKind, afterID string, limit int) ([]SyncChange, bool, string, string, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	rows, err := s.db.Query(`SELECT kind,id,hlc,deleted,data,server_seq,updated_at FROM items
+		WHERE user_id=? AND (kind > ? OR (kind = ? AND id > ?))
+		ORDER BY kind, id LIMIT ?`, userID, afterKind, afterKind, afterID, limit+1)
+	if err != nil {
+		return nil, false, "", "", err
+	}
+	defer rows.Close()
+	changes := make([]SyncChange, 0, limit)
+	hasMore := false
+	lastKind, lastID := "", ""
+	for rows.Next() {
+		var item SyncChange
+		var data string
+		var seq int64
+		if err := rows.Scan(&item.Kind, &item.ID, &item.HLC, &item.Deleted, &data, &seq, &item.UpdatedAt); err != nil {
+			return nil, false, "", "", err
+		}
+		if len(changes) == limit {
+			hasMore = true
+			break
+		}
+		item.Data = json.RawMessage(data)
+		item.Seq = seq
+		item.UserID = userID
+		changes = append(changes, item)
+		lastKind, lastID = item.Kind, item.ID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, "", "", err
+	}
+	return changes, hasMore, lastKind, lastID, nil
 }
 
 func (s *Store) expireSessions() {

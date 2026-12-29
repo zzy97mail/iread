@@ -90,6 +90,14 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
+	compacted := s.store.compactedSeq()
+	if since < compacted {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"seq": s.store.maxSeq(), "now": time.Now().UnixMilli(),
+			"changes": []SyncChange{}, "hasMore": false, "snapshotRequired": true,
+		})
+		return
+	}
 	changes, last, err := s.store.pullChanges(u.ID, since, limit)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "拉取失败")
@@ -113,7 +121,28 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"seq": last, "now": time.Now().UnixMilli(), "changes": changes,
-		"hasMore": hasMore,
+		"hasMore": hasMore, "snapshotRequired": false,
+	})
+}
+
+func (s *Server) handleSyncSnapshot(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	u := userFrom(r)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	changes, hasMore, nextKind, nextID, err := s.store.snapshotItems(u.ID,
+		r.URL.Query().Get("afterKind"), r.URL.Query().Get("afterId"), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db_error", "读取同步快照失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"changes": changes, "hasMore": hasMore, "nextKind": nextKind, "nextId": nextID,
 	})
 }
 

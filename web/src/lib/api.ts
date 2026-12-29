@@ -158,8 +158,14 @@ export interface RejectedSyncChange extends SyncChange {
 }
 
 export function pull(since: number, limit = 500) {
-  return request<{ seq: number; now: number; changes: SyncChange[]; hasMore: boolean }>(
+  return request<{ seq: number; now: number; changes: SyncChange[]; hasMore: boolean; snapshotRequired?: boolean }>(
     `/sync/pull?since=${since}&limit=${limit}`,
+  );
+}
+
+export function pullSnapshot(afterKind: string, afterId: string, limit = 500) {
+  return request<{ changes: SyncChange[]; hasMore: boolean; nextKind: string; nextId: string }>(
+    `/sync/snapshot?limit=${limit}&afterKind=${encodeURIComponent(afterKind)}&afterId=${encodeURIComponent(afterId)}`,
   );
 }
 

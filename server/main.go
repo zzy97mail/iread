@@ -54,6 +54,7 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/me/password", s.requireAuth(s.handleChangePassword))
 	m.HandleFunc("/api/me/sessions", s.requireAuth(s.handleMySessions))
 	m.HandleFunc("/api/sync/pull", s.requireAuth(s.handleSyncPull))
+	m.HandleFunc("/api/sync/snapshot", s.requireAuth(s.handleSyncSnapshot))
 	m.HandleFunc("/api/sync/push", s.requireAuth(s.handleSyncPush))
 	m.HandleFunc("/api/blobs", s.requireAuth(s.handleBlobs))
 	m.HandleFunc("/api/blobs/", s.requireAuth(s.handleBlobByID))
@@ -204,8 +205,23 @@ func (s *Server) init() error {
 		s.webFS = os.DirFS(abs)
 	}
 	s.ensureBootstrap()
+	s.compactSyncHistory()
 	s.setupRoutes()
 	return nil
+}
+
+func (s *Server) compactSyncHistory() {
+	if s.cfg == nil || s.cfg.SyncRetentionDays <= 0 {
+		return
+	}
+	marker, removed, err := s.store.compactChanges(s.cfg.SyncRetentionDays)
+	if err != nil {
+		log.Printf("sync history compaction failed: %v", err)
+		return
+	}
+	if removed > 0 {
+		log.Printf("sync history compacted through seq %d (%d changes removed)", marker, removed)
+	}
 }
 
 func main() {
@@ -218,6 +234,7 @@ func main() {
 		t := time.NewTicker(time.Hour)
 		for range t.C {
 			srv.store.expireSessions()
+			srv.compactSyncHistory()
 		}
 	}()
 	httpSrv := &http.Server{

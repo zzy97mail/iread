@@ -641,6 +641,8 @@
 .sync-card-head strong { font-size: 15px; font-weight: 600; }
 .sync-line { margin: 10px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .sync-muted { color: var(--text-3); }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sync-actions .secondary { min-height: 34px; padding: 6px 12px; border-radius: 8px; font-size: 12px; }
 .conflict-list { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .conflict-list h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 .conflict-list h3 small { margin-left: 4px; color: var(--text-3); font-weight: 400; }

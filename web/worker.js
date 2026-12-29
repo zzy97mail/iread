@@ -17,6 +17,9 @@ self.addEventListener('activate', event => {
     await self.clients.claim();
   })());
 });
+self.addEventListener('message', event => {
+  if (event.data === 'SKIP_WAITING') void self.skipWaiting();
+});
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
