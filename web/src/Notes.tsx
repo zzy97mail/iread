@@ -3,6 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { db, deleteAnnotation, deleteBookmark } from './lib/db';
 import type { Annotation, Book, Bookmark } from './types';
 import { dayKey } from './lib/util';
+import { confirmDialog } from './Dialog';
+import { ActionsMenu, useIsMobile } from './ActionsMenu';
+import { Icon } from './Icon';
 import './notes.css';
 
 type NoteKind = 'all' | 'mark' | 'note' | 'bookmark';
@@ -89,6 +92,7 @@ export function Notes({ books, onOpen }: {
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [failed, setFailed] = useState(false);
+  const mobile = useIsMobile();
   const bookIds = books.map(b => b.id).join(',');
 
   useEffect(() => {
@@ -129,7 +133,12 @@ export function Notes({ books, onOpen }: {
   };
 
   const remove = async (row: NoteRow) => {
-    if (!confirm('确定删除这条笔记吗？此操作会同步到其他设备。')) return;
+    if (!await confirmDialog({
+      title: '删除笔记',
+      message: '确定删除这条笔记吗？此操作会同步到其他设备。',
+      confirmText: '删除',
+      danger: true,
+    })) return;
     try {
       if (row.kind === 'bookmark') await deleteBookmark(row.key);
       else await deleteAnnotation(row.key);
@@ -143,15 +152,32 @@ export function Notes({ books, onOpen }: {
       onOpen(row.bookId, { cfi: mark.cfi || undefined, fraction: row.percent });
     }
   };
+  const exportItems = [
+    {
+      label: '导出 Markdown', hint: shown.length ? '导出当前筛选结果' : '当前筛选没有可导出的笔记',
+      icon: <Icon name="download" size={18} />, disabled: !shown.length,
+      onSelect: () => download('iread-notes.md', notesToMarkdown(shown, books), 'text/markdown;charset=utf-8'),
+    },
+    {
+      label: '导出 CSV', hint: shown.length ? '导出当前筛选结果' : '当前筛选没有可导出的笔记',
+      icon: <Icon name="download" size={18} />, disabled: !shown.length,
+      onSelect: () => download('iread-notes.csv', notesToCsv(shown, books), 'text/csv;charset=utf-8'),
+    },
+    {
+      label: '导出 JSON', hint: shown.length ? '导出当前筛选结果' : '当前筛选没有可导出的笔记',
+      icon: <Icon name="download" size={18} />, disabled: !shown.length,
+      onSelect: () => download('iread-notes.json', notesToJson(shown, books), 'application/json;charset=utf-8'),
+    },
+  ];
 
   return <section className="page-content notes-page">
-    <div className="page-heading"><div><p className="eyebrow">MARGINALIA</p><h1>我的笔记</h1>
+    <div className="page-heading"><div><h1>我的笔记</h1>
       <p className="muted">共 {rows?.length ?? 0} 条 · 划线、想法与书签集中在这里</p></div>
-      <div className="notes-export">
-        <button disabled={!shown.length} onClick={() => download('iread-notes.md', notesToMarkdown(shown, books), 'text/markdown;charset=utf-8')}>导出 Markdown</button>
-        <button disabled={!shown.length} onClick={() => download('iread-notes.csv', notesToCsv(shown, books), 'text/csv;charset=utf-8')}>导出 CSV</button>
-        <button disabled={!shown.length} onClick={() => download('iread-notes.json', notesToJson(shown, books), 'application/json;charset=utf-8')}>导出 JSON</button>
-      </div>
+      {mobile ? <ActionsMenu label="笔记操作" title="笔记操作" sections={[{ title: '导出', items: exportItems }]} /> : <div className="notes-export">
+        <button disabled={!shown.length} onClick={() => exportItems[0].onSelect()}>导出 Markdown</button>
+        <button disabled={!shown.length} onClick={() => exportItems[1].onSelect()}>导出 CSV</button>
+        <button disabled={!shown.length} onClick={() => exportItems[2].onSelect()}>导出 JSON</button>
+      </div>}
     </div>
     <div className="notes-toolbar">
       <input className="search" aria-label="搜索笔记内容" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索笔记、划线或章节…" />

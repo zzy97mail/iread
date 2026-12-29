@@ -21,6 +21,7 @@ import { Icon } from './Icon';
 import { useDataTools } from './DataTools';
 import { confirmDialog, promptDialog, DialogHost } from './Dialog';
 import { Sheet, SheetSectionList, type SheetSection } from './Sheet';
+import { ActionsMenu, useIsMobile } from './ActionsMenu';
 
 type Page = 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -321,6 +322,8 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
   const [sort, setSort] = useState<'recent' | 'added' | 'title'>('recent');
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
   const [dragging, setDragging] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const mobile = useIsMobile();
   useEffect(() => { void listCollections().then(setCollections).catch(() => setCollections([])); }, [books]);
   useEffect(() => {
     let cancelled = false;
@@ -418,6 +421,21 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
     document.body.appendChild(input);
     input.click();
   };
+  const pickBooks = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = SUPPORTED_FORMATS.map(ext => '.' + ext).join(',');
+    input.style.display = 'none';
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files ?? []);
+      if (files.length) onImport(files);
+      input.remove();
+    });
+    input.addEventListener('cancel', () => input.remove());
+    document.body.appendChild(input);
+    input.click();
+  };
   const onDragOver = (event: DragEvent<HTMLElement>) => {
     if (!event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
@@ -432,10 +450,44 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
     setDragging(false);
     void filesFromDrop(event.dataTransfer).then(files => { if (files.length) onImport(files); });
   };
+  const sortLabel = ({ recent: '最近阅读', added: '添加时间', title: '书名' } as const)[sort];
+  const selectedCollection = collections.find(c => c.id === collectionId);
+  const shelfSections: SheetSection[] = [
+    {
+      title: '导入',
+      items: [
+        { label: '导入书籍', hint: '从本机选择一个或多个电子书文件', icon: <Icon name="upload" size={18} />, onSelect: pickBooks },
+        { label: '导入文件夹', hint: '扫描文件夹中的书籍文件', icon: <Icon name="download" size={18} />, onSelect: pickFolder },
+      ],
+    },
+    {
+      title: '整理',
+      items: [
+        { label: '新建合集', hint: '创建合集后可为书籍归属', icon: <Icon name="plus" size={18} />, onSelect: () => void newCollection() },
+        ...(selectedCollection ? [{
+          label: '删除合集', hint: `删除「${selectedCollection.name}」，书籍仍保留在书架上`,
+          icon: <Icon name="trash" size={18} />, danger: true, onSelect: () => void removeCollection(),
+        }] : []),
+      ],
+    },
+  ];
   return <section className={`page-content shelf-page${dragging ? ' is-dragging' : ''}`} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-    <div className="page-heading shelf-heading"><div><h1>我的书架</h1>
-      <p className="muted">共 {books.length} 本 · 本机可读 {books.filter(b => b.source === 'local').length} 本</p></div>
-      <div className="shelf-heading-actions">
+    <div className="page-heading shelf-heading">
+      <div>
+        <h1>我的书架</h1>
+        <p className="muted">共 {books.length} 本 · 本机可读 {books.filter(b => b.source === 'local').length} 本</p>
+        {mobile && <button type="button" className="sort-pill" onClick={() => setMenuOpen(true)}>{sortLabel} ▾</button>}
+      </div>
+      {mobile ? <ActionsMenu label="书架操作" title="书架操作" open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetSectionList sections={shelfSections} onClose={() => setMenuOpen(false)} />
+        <section className="sheet-section">
+          <h3>排序</h3>
+          <div className="sheet-segments" role="group" aria-label="排序方式">
+            {([['recent', '最近阅读'], ['added', '添加时间'], ['title', '书名']] as const).map(([key, label]) =>
+              <button key={key} type="button" aria-pressed={sort === key} className={sort === key ? 'active' : ''} onClick={() => { setSort(key); setMenuOpen(false); }}>{label}</button>)}
+          </div>
+        </section>
+      </ActionsMenu> : <div className="shelf-heading-actions">
         <select className="shelf-sort" aria-label="排序方式" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
           <option value="recent">最近阅读</option>
           <option value="added">添加时间</option>
@@ -445,7 +497,7 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
         <label className="import-button"><Icon name="plus" size={16} />导入书籍<input type="file" multiple accept={SUPPORTED_FORMATS.map(ext => '.' + ext).join(',')} onChange={e => {
           const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) onImport(files);
         }} /></label>
-      </div>
+      </div>}
     </div>
     <div className="shelf-toolbar"><span className="shelf-search"><Icon name="search" size={18} /><input className="search" aria-label="搜索书名或作者" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索书名或作者…" /></span>
       <div className="filter-tabs">{([['all','全部'], ['reading','在读'], ['finished','已读'], ['local','本机']] as const).map(([k, label]) =>
@@ -458,8 +510,8 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
         <option value="all">全部标签</option>
         {allTags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
       </select>}
-      <button className="tiny-button add-collection" onClick={() => void newCollection()}>新建合集</button>
-      {collectionId !== 'all' && <button className="tiny-button add-collection" onClick={() => void removeCollection()}>删除合集</button>}
+      {!mobile && <button className="tiny-button add-collection" onClick={() => void newCollection()}>新建合集</button>}
+      {collectionId !== 'all' && <button className="tiny-button add-collection" aria-label="删除合集" onClick={() => void removeCollection()}>{mobile ? '删除' : '删除合集'}</button>}
     </div>
     {continueBook && <button type="button" className="continue-card" onClick={() => onOpen(continueBook)} aria-label={`继续阅读 ${continueBook.title}`}>
       <span className="continue-cover">{continueBook.cover ? <img src={continueBook.cover} alt="" /> : continueBook.title.slice(0, 1)}</span>
@@ -504,7 +556,7 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
         <button type="button" className="danger-link" onClick={() => void purge(editing.book)}>彻底删除</button>
       </div>
     </div>}
-    {!shown.length ? <div className="empty-state"><h3>{books.length ? '没有符合条件的书' : '书架还是空的'}</h3><p>{books.length ? '试试其他书名或筛选条件。' : '导入一本 EPUB、PDF、TXT 或漫画，开始阅读。'}</p></div> :
+    {!shown.length ? <div className="empty-state"><h3>{books.length ? '没有符合条件的书' : '书架还是空的'}</h3><p>{books.length ? '试试其他书名或筛选条件。' : '支持 EPUB、PDF、TXT、MOBI、AZW3、FB2、CBZ，导入一本书开始阅读。'}</p></div> :
       <div className="book-grid">{shown.map(book => {
         const remote = book.source === 'server';
         return <article className="book-card" key={book.id}>

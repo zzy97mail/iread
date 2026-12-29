@@ -77,8 +77,8 @@ try {
   await button(dialog, '保存修改').click();
   await row.getByText(/\/ 3 GB/).waitFor();
   await manage();
-  page.once('dialog', d => d.accept());
   await button(dialog, '禁用用户').click();
+  await button(page.locator('dialog.dialog-panel'), '禁用用户').click();
   await row.getByText('已禁用').waitFor();
   const reader = await open();
   await login(reader, name, password);
@@ -92,15 +92,17 @@ try {
   await reader.close();
 
   await manage();
-  page.once('dialog', d => d.accept());
   await button(dialog, '重置密码').click();
+  await button(page.locator('dialog.dialog-panel'), '重置密码').click();
   await dialog.locator('code').waitFor();
   assert.ok((await dialog.locator('code').innerText()).length >= 8);
   await button(dialog, '我已保存').click();
   await row.getByText(/待改密/).waitFor();
   await manage();
-  page.once('dialog', d => d.accept(name));
   await button(dialog, '删除用户').click();
+  const deleteDialog = page.locator('dialog.dialog-panel');
+  await deleteDialog.locator('.dialog-input').fill(name);
+  await button(deleteDialog, '删除用户').click();
   await page.getByText('没有匹配的用户。').waitFor();
   await button(page, '设备').click();
   await page.getByRole('listitem').filter({ hasText: 'admin' }).first().waitFor();

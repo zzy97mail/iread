@@ -11,7 +11,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.notes-export button:hover:not(:disabled) { border-color: var(--line-strong); color: var(--text); }
+@media (hover: hover) { .notes-export button:hover:not(:disabled) { border-color: var(--line-strong); color: var(--text); } }
 .notes-export button:disabled { opacity: .45; cursor: default; }
 .notes-toolbar {
   display: flex;
@@ -92,7 +92,7 @@
   color: var(--text-2);
   font-size: 12px;
 }
-.note-actions button:hover { background: var(--surface-soft); color: var(--text); }
+@media (hover: hover) { .note-actions button:hover { background: var(--surface-soft); color: var(--text); } }
 .note-actions .note-locate { color: var(--accent-600); background: var(--accent-soft); }
 .note-item blockquote {
   margin: 10px 0 0;
@@ -131,10 +131,10 @@
 @media (max-width: 760px) {
   .notes-export { justify-content: flex-start; }
   .notes-export button { border: 0; border-radius: 12px; min-height: 34px; padding: 0 12px; color: #555; }
-  .notes-toolbar { gap: 12px; margin-bottom: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+  .notes-toolbar { gap: 8px; margin-bottom: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; }
   .notes-toolbar .search { flex-basis: 100%; }
   .notes-toolbar .search { height: 48px; border-radius: 24px; background: #ebebeb; padding: 0 16px; font-size: 16px; }
-  .notes-toolbar select { flex: 1; max-width: none; height: 36px; border: 0; border-radius: 12px; background: #fff; font-size: 12px; }
+  .notes-toolbar select { flex: 1; max-width: none; height: 40px; border: 0; border-radius: 12px; background: #fff; font-size: 16px; }
   .notes-toolbar .filter-tabs { margin-left: 0; width: 100%; gap: 22px; padding: 0; border-radius: 0; background: transparent; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .notes-toolbar .filter-tabs button { flex: 0 0 auto; min-height: 38px; padding: 6px 0; border-radius: 0; background: transparent; color: #888; font-size: 16px; font-weight: 500; box-shadow: none; }
   .notes-toolbar .filter-tabs button.active { border-bottom: 2px solid #111; border-radius: 0; background: transparent; color: #111; font-weight: 700; box-shadow: none; }

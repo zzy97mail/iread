@@ -41,7 +41,7 @@ export function Settings({ settings, fonts, onSave, onFontsChanged, notify }: Pr
     try {
       await importFontFile(file);
       await onFontsChanged();
-      notify(`已导入字体 ${file.name.replace(/\\.[^.]+$/, '')}`);
+      notify(`已导入字体 ${file.name.replace(/\.[^.]+$/, '')}`);
     } catch (err) {
       setFontError(err instanceof Error ? err.message : '无法导入字体');
     } finally { setBusy(false); }

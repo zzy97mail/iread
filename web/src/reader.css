@@ -11,6 +11,7 @@
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  padding-top: env(safe-area-inset-top);
   overflow: hidden;
   background: var(--reader-bg);
   color: var(--reader-fg);
@@ -72,7 +73,7 @@
   border-radius: 10px;
   color: var(--reader-fg);
 }
-.reader-bar .icon-button:hover:not(:disabled) { background: var(--reader-hover); }
+@media (hover: hover) { .reader-bar .icon-button:hover:not(:disabled) { background: var(--reader-hover); } }
 .reader-bar .icon-button:disabled { opacity: .35; }
 .reader-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .reader-title strong {
@@ -203,7 +204,7 @@
   font-size: 14px;
   text-align: left;
 }
-.reader-toc button:hover { background: var(--reader-hover); }
+@media (hover: hover) { .reader-toc button:hover { background: var(--reader-hover); } }
 .reader-toc button[aria-current] { color: var(--accent-600); font-weight: 600; }
 .reader-shell.theme-eink .reader-toc button { color: #000; }
 .reader-shell.theme-eink .reader-toc button[aria-current] { text-decoration: underline; }
@@ -235,7 +236,7 @@
   color: inherit;
   font-size: 13px;
 }
-.reader-selection button:hover { background: var(--reader-hover); }
+@media (hover: hover) { .reader-selection button:hover { background: var(--reader-hover); } }
 .reader-selection button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 
 /* ---------- book search ---------- */
@@ -348,8 +349,10 @@
 
 @media (max-width: 760px) {
   .reader-bar { height: 52px; padding: 0 4px; gap: 2px; }
-  .reader-bar .icon-button { width: 34px; height: 34px; min-width: 34px; }
+  .reader-bar .icon-button { position: relative; width: 34px; height: 34px; min-width: 34px; }
+  .reader-bar .icon-button::before { content: ''; position: absolute; inset: -5px; }
   .reader-title strong { font-size: 13px; }
+  .reader-title span { font-size: 11px; letter-spacing: 0; }
   .reader-progress { padding: 0 2px; font-size: 11px; }
   .reader-tools {
     width: 100%;

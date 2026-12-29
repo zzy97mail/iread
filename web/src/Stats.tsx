@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { db } from './lib/db';
 import { dayKey, formatDuration } from './lib/util';
 import type { Annotation, Book, ReadingSession } from './types';
+import { ActionsMenu, useIsMobile } from './ActionsMenu';
+import { Icon } from './Icon';
 import './stats.css';
 
 const minute = 60;
@@ -164,6 +166,7 @@ export function Stats({ books }: { books: Book[] }) {
   const [selected, setSelected] = useState(today);
   const [range, setRange] = useState<Range>('all');
   const [detailId, setDetailId] = useState('');
+  const mobile = useIsMobile();
   const database = db;
   useEffect(() => {
     const sub = liveQuery(() => loadStats(database)).subscribe({ next: setData, error: () => setFailed(true) });
@@ -222,13 +225,24 @@ export function Stats({ books }: { books: Book[] }) {
     };
     download('iread-stats.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
   }
+  const hasData = dayRows.length > 0 || all.books.size > 0 || all.notes > 0;
+  const exportItems = [
+    {
+      label: '导出 CSV', hint: hasData ? '导出按日统计与排行数据' : '还没有可导出的阅读记录',
+      icon: <Icon name="download" size={18} />, disabled: !hasData, onSelect: exportCsv,
+    },
+    {
+      label: '导出 JSON', hint: hasData ? '导出按日统计与排行数据' : '还没有可导出的阅读记录',
+      icon: <Icon name="download" size={18} />, disabled: !hasData, onSelect: exportJson,
+    },
+  ];
 
   return <section className="page-content reading-stats">
     <div className="page-heading"><h1>阅读统计</h1>
-      <div className="rs-export">
-        <button onClick={exportCsv}>导出 CSV</button>
-        <button onClick={exportJson}>导出 JSON</button>
-      </div>
+      {mobile ? <ActionsMenu label="统计操作" title="统计操作" sections={[{ title: '导出', items: exportItems }]} /> : <div className="rs-export">
+        <button disabled={!hasData} onClick={exportCsv}>导出 CSV</button>
+        <button disabled={!hasData} onClick={exportJson}>导出 JSON</button>
+      </div>}
     </div>
     {failed && <p role="alert">无法更新统计，当前显示上次读取的记录。</p>}
     <div className="rs-cards">

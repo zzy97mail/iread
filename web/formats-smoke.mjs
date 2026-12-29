@@ -17,7 +17,11 @@ try {
   await page.getByLabel('用户名').fill(`formats-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-format-password');
   await button('注册并开始阅读').click();
-  await page.locator('input[type=file]').setInputFiles(files.map(name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))));
+  const chooserPromise = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('button', { name: /导入书籍/ }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles(files.map(name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))));
   await page.getByText('已导入 4 本书').waitFor();
   for (const file of files) {
     const [name, ext] = file.split('.');

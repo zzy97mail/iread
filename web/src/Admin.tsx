@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { UserInfo } from './types';
 import * as api from './lib/api';
 import { formatBytes, formatDate } from './lib/util';
+import { confirmDialog, promptDialog } from './Dialog';
 import './admin.css';
 
 const GB = 1024 ** 3;
@@ -97,12 +98,15 @@ function AccountDialog({ account, self, defaultQuota, close, saved }: DialogProp
     finally { setBusy(false); }
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = account?.username ?? String(form.get('username')).trim();
     const quotaGB = Number(quota);
-    if (role && !account?.isAdmin && !confirm(`授予 ${name} 管理所有用户和注册设置的权限？`)) return;
+    if (role && !account?.isAdmin && !await confirmDialog({
+      title: '授予管理员', message: `授予 ${name} 管理所有用户和注册设置的权限？`,
+      confirmText: '授予', danger: true,
+    })) return;
     void run(async () => {
       if (!account) {
         const result = await api.adminCreateUser(name, String(form.get('password')), quotaGB, role);
@@ -119,24 +123,36 @@ function AccountDialog({ account, self, defaultQuota, close, saved }: DialogProp
     });
   }
 
-  function toggle(user: api.AdminUser) {
-    if (!user.disabled && !confirm(`禁用 ${user.username} 并退出其所有设备？已同步的数据会保留。`)) return;
+  async function toggle(user: api.AdminUser) {
+    if (!user.disabled && !await confirmDialog({
+      title: '禁用用户', message: `禁用 ${user.username} 并退出其所有设备？已同步的数据会保留。`,
+      confirmText: '禁用用户', danger: true,
+    })) return;
     void run(async () => {
       await api.adminPatchUser(user.id, { disabled: !user.disabled });
       saved(`已${user.disabled ? '启用' : '禁用'} ${user.username}`);
     });
   }
 
-  function reset(user: api.AdminUser) {
-    if (!confirm(`重置 ${user.username} 的密码并退出其所有设备？下次登录时必须修改密码。`)) return;
+  async function reset(user: api.AdminUser) {
+    if (!await confirmDialog({
+      title: '重置密码', message: `重置 ${user.username} 的密码并退出其所有设备？下次登录时必须修改密码。`,
+      confirmText: '重置密码', danger: true,
+    })) return;
     void run(async () => {
       const { password } = await api.adminResetPassword(user.id);
       setSecret({ name: user.username, password });
     });
   }
 
-  function remove(user: api.AdminUser) {
-    const typed = prompt(`将永久删除 ${user.username} 及其云端数据，无法恢复。请输入完整用户名确认：`);
+  async function remove(user: api.AdminUser) {
+    const typed = await promptDialog({
+      title: '删除用户',
+      message: `将永久删除 ${user.username} 及其云端数据，无法恢复。请输入完整用户名确认。`,
+      placeholder: '输入完整用户名',
+      confirmText: '删除用户',
+      danger: true,
+    });
     if (typed === null) return;
     if (typed !== user.username) return setError('用户名不匹配，未删除用户');
     void run(async () => {

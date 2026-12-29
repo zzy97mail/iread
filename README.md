@@ -1,6 +1,16 @@
 # iRead
 
-iRead 是自托管的个人阅读器。当前为 0.11.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+iRead 是自托管的个人阅读器。当前为 0.12.0 预览版：Go 服务端内嵌 Web 阅读器，数据存放在 SQLite 和文件存储中，不需要官方账号。不含书城、广告、AI 或社交功能。
+
+### 0.12.0 更新摘要
+
+- 手机端书架、笔记、统计页面的动作收进标题右侧的「⋯」面板：书架面板包含导入、文件夹导入、合集和排序；笔记与统计面板包含导出。
+- 书架当前排序显示为标题下的小标签，点击可重新打开排序面板；手机端筛选区更紧凑。
+- 所有原生 `confirm` / `prompt` 弹窗替换为自绘确认框、输入框；手机端以底部圆角面板呈现，支持焦点管理、Esc/遮罩关闭和滚动锁定。
+- 「我的」页重构为账号、设置与数据、账号与安全分组；备份恢复、修改密码、退出和注销账号收进子面板。
+- 设置页重做为「标题 + 说明 + 控件」的开关/下拉/滑块布局，滑块触控高度提升到 44px；字体删除等操作使用自绘确认框。
+- 修复了合集删除时因 IndexedDB 未建索引导致失败的问题。
+- 新增 `mobile-smoke` 浏览器测试，覆盖 390px/320px 宽度、更多面板、自绘弹窗和设置滑块。
 
 ### 0.11.0 更新摘要
 
@@ -15,7 +25,7 @@ iRead 是自托管的个人阅读器。当前为 0.11.0 预览版：Go 服务端
 ## 直接试用（x86-64）
 
 - **Windows**：将压缩包完整解压到可写目录，双击 `Start-iRead.cmd`。保持终端窗口打开，停止时按 Ctrl+C。也可在 PowerShell 中执行 `./iread-windows-amd64.exe -data ./data`。
-- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.11.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
+- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.12.0_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
 - **打开阅读器**：在同一台电脑访问 <http://127.0.0.1:8787>。初始管理员是 `admin`，随机密码只在首次启动时打印，首次登录必须改密并重新登录。建议用单独的普通账号阅读。默认开放注册，每个账号默认配额 10 GiB，可在管理控制台调整。
 - **在其他设备阅读**：只需部署一套服务端。默认仅监听回环地址；在同主机配置 HTTPS 反向代理至 `127.0.0.1:8787`，从各设备访问同一 HTTPS 地址。请使用独立域名的根路径，勿直接暴露 HTTP 服务。更换数据目录或服务器时请换用独立浏览器配置文件，避免旧本地缓存与新账号 ID 混用。
 - **升级与备份**：先手动同步并确认无报错，停止服务，备份整个数据目录（含数据库及本地文件）；外部存储另行备份。升级时保留原数据目录并指向同一路径，不要同时启动两个进程使用它。已打开的旧版页面请全部关闭再重新访问。
@@ -57,7 +67,7 @@ pnpm run build:server
 go test ./...
 ```
 
-在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
+在 `web` 目录用 `pnpm exec playwright install chromium` 安装测试浏览器，或设置 `IREAD_TEST_BROWSER` 指向本机 Chrome 或 Edge。测试 Firefox 时改用 `pnpm exec playwright install firefox`，取消 `IREAD_TEST_BROWSER` 并设置 `IREAD_TEST_ENGINE=firefox`。字体测试默认在 Linux 使用 DejaVu Sans，也可以用 `IREAD_TEST_FONT` 指定本地 TTF 文件。然后在项目根目录运行 `node web/verify.mjs server/iread-server.exe`（Linux 换为对应二进制路径）。脚本使用临时目录和随机回环端口，依次运行格式、计时、阅读同步、管理员、游客模式、同步冲突、备份恢复、书库管理、MOBI/AZW3 样书、手机端布局与更多面板等测试。子脚本会创建账号、修改管理员密码和注册策略，**不要针对正式实例单独执行**。
 
 ## 当前范围
 

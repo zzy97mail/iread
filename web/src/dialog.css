@@ -40,11 +40,11 @@ dialog.dialog-panel:focus { outline: none; }
   font-weight: 500;
 }
 .dialog-cancel { background: var(--surface-soft); color: var(--text); }
-.dialog-cancel:hover { background: #e6e6e6; }
+@media (hover: hover) { .dialog-cancel:hover { background: #e6e6e6; } }
 .dialog-confirm { background: #111; color: #fff; }
-.dialog-confirm:hover { background: #000; }
+@media (hover: hover) { .dialog-confirm:hover { background: #000; } }
 .dialog-confirm.danger { background: var(--danger); }
-.dialog-confirm.danger:hover { background: #e04343; }
+@media (hover: hover) { .dialog-confirm.danger:hover { background: #e04343; } }
 
 @keyframes dialog-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes dialog-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

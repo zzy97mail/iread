@@ -25,6 +25,10 @@
   --header-h: 56px;
   --tab-h: 56px;
   --content-max: 1120px;
+  --z-nav: 40;
+  --z-tabbar: 50;
+  --z-sheet: 70;
+  --z-toast: 80;
 }
 
 * { box-sizing: border-box; }

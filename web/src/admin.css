@@ -35,7 +35,7 @@
   color: var(--admin-ink);
 }
 .admin-console button { font-size: 13px; white-space: nowrap; }
-.admin-console button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-soft); }
+@media (hover: hover) { .admin-console button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-soft); } }
 .admin-console button.primary,
 .admin-console button[aria-checked=true] {
   border-color: var(--accent);
@@ -59,7 +59,7 @@
   background: none;
   color: var(--text-2);
 }
-.admin-console .admin-tabs button:hover { background: none; }
+@media (hover: hover) { .admin-console .admin-tabs button:hover { background: none; } }
 .admin-console .admin-tabs button[aria-pressed=true] {
   border-color: var(--accent);
   color: var(--accent-600);

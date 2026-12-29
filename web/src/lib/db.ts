@@ -420,7 +420,7 @@ export async function renameCollection(id: string, name: string) {
 export async function deleteCollection(id: string) {
   await db.transaction('rw', [db.collections, db.books], async () => {
     await db.collections.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
-    const books = await db.books.where('collectionId').equals(id).toArray();
+    const books = await db.books.filter(b => b.collectionId === id).toArray();
     for (const b of books) {
       await db.books.update(b.id, { collectionId: undefined, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
     }
