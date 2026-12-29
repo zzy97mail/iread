@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { exportBackup, importBackup } from './lib/backup';
 import { clearAllLocalData } from './lib/db';
 import { formatBytes } from './lib/util';
-import { Icon } from './Icon';
+import { confirmDialog } from './Dialog';
 
-export function DataTools({ notify }: { notify: (message: string) => void }) {
+/** Backup / restore / clear actions, shared by the account menu sheet. */
+export function useDataTools(notify: (message: string) => void) {
   const [busy, setBusy] = useState(false);
 
   const exportData = async () => {
@@ -24,9 +25,9 @@ export function DataTools({ notify }: { notify: (message: string) => void }) {
     } finally { setBusy(false); }
   };
 
-  const restoreData = () => {
+  const restoreData = async () => {
     if (busy) return;
-    if (!confirm('恢复备份会合并书籍、笔记、进度和设置，不会删除现有内容。确定继续吗？')) return;
+    if (!await confirmDialog({ title: '恢复备份', message: '恢复备份会合并书籍、笔记、进度和设置，不会删除现有内容。', confirmText: '选择备份文件' })) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.iread,.zip,application/zip';
@@ -49,7 +50,12 @@ export function DataTools({ notify }: { notify: (message: string) => void }) {
 
   const clearLocal = async () => {
     if (busy) return;
-    if (!confirm('清除本机数据会删除这个浏览器里保存的书籍文件和本地缓存；已同步到云端的数据不会删除。确定继续吗？')) return;
+    if (!await confirmDialog({
+      title: '清除本机数据',
+      message: '清除本机数据会删除这个浏览器里保存的书籍文件和本地缓存，已同步到云端的数据会保留。',
+      confirmText: '清除本机数据',
+      danger: true,
+    })) return;
     setBusy(true);
     try {
       await clearAllLocalData();
@@ -61,13 +67,5 @@ export function DataTools({ notify }: { notify: (message: string) => void }) {
     }
   };
 
-  return <section className="data-tools" aria-label="数据与备份">
-    <h2>数据与备份</h2>
-    <div className="data-actions">
-      <button type="button" className="secondary" disabled={busy} onClick={() => void exportData()}><Icon name="download" size={20} /><span>导出备份</span></button>
-      <button type="button" className="secondary" disabled={busy} onClick={restoreData}><Icon name="upload" size={20} /><span>恢复备份</span></button>
-      <button type="button" className="secondary danger-ghost" disabled={busy} onClick={() => void clearLocal()}><Icon name="trash" size={20} /><span>清除本机数据</span></button>
-    </div>
-    <p className="muted">备份包含书籍文件、笔记、进度、统计和设置，可在另一台设备恢复。</p>
-  </section>;
+  return { busy, exportData, restoreData, clearLocal };
 }

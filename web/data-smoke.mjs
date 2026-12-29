@@ -44,6 +44,7 @@ try {
   await a.getByRole('button', { name: '阅读设置' }).click();
   await a.getByLabel('主题').selectOption('sepia');
   await a.getByRole('button', { name: '我的', exact: true }).click();
+  await a.getByRole('button', { name: '数据与备份' }).click();
   const [download] = await Promise.all([
     a.waitForEvent('download'),
     a.getByRole('button', { name: '导出备份' }).click(),
@@ -60,9 +61,10 @@ try {
   b.on('pageerror', e => errors.push(`b: ${e.message}`));
   await register(b, userB);
   await b.getByRole('button', { name: '我的', exact: true }).click();
-  b.once('dialog', dialog => dialog.accept());
+  await b.getByRole('button', { name: '数据与备份' }).click();
   const chooserPromise = b.waitForEvent('filechooser');
   await b.getByRole('button', { name: '恢复备份' }).click();
+  await b.locator('dialog.dialog-panel').getByRole('button', { name: '选择备份文件', exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles({ name: 'backup.iread', mimeType: 'application/zip', buffer: backup });
   await b.getByRole('heading', { name: '我的书架' }).waitFor();
@@ -82,8 +84,11 @@ try {
   c.on('pageerror', e => errors.push(`c: ${e.message}`));
   await register(c, userC);
   await c.getByRole('button', { name: '我的', exact: true }).click();
-  c.once('dialog', dialog => dialog.accept(password));
+  await c.getByRole('button', { name: '账号与安全' }).click();
   await c.getByRole('button', { name: '注销账号' }).click();
+  const deleteDialog = c.locator('dialog.dialog-panel');
+  await deleteDialog.locator('.dialog-input').fill(password);
+  await deleteDialog.getByRole('button', { name: '确认注销', exact: true }).click();
   await c.getByRole('button', { name: /立即注册/ }).waitFor();
   const status = await c.evaluate(async ({ username, pass }) => {
     const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password: pass }) });

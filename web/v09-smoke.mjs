@@ -35,7 +35,11 @@ try {
 
   // collection create + assign via metadata editor
   await page.getByRole('button', { name: '新建合集' }).click();
+  const createCollection = page.getByRole('dialog', { name: '新建合集' });
+  await createCollection.locator('.dialog-input').fill('我的合集');
+  await createCollection.getByRole('button', { name: '创建', exact: true }).click();
   await page.getByLabel('按合集筛选').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('select[aria-label="按合集筛选"] option').length === 2);
   assert.equal(await page.getByLabel('按合集筛选').locator('option').count(), 2, 'collection created');
   await page.locator('.book-card').first().getByRole('button', { name: '编辑', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '编辑书籍信息' });

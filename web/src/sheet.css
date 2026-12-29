@@ -1,0 +1,111 @@
+/* Unified sheet / dialog surface for phones and desktop. */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(17, 17, 17, .42);
+  animation: sheet-fade .16s ease-out;
+}
+.sheet-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  max-height: 86vh;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .24);
+  animation: sheet-rise .2s cubic-bezier(.22, 1, .36, 1);
+}
+.sheet-panel:focus { outline: none; }
+.sheet-grip { display: none; }
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 8px;
+}
+.sheet-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.sheet-close {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.sheet-close:hover { background: var(--surface-soft); color: var(--text); }
+.sheet-body { overflow: auto; padding: 8px 24px 24px; }
+
+.sheet-section { padding: 12px 0; border-top: 1px solid var(--line); }
+.sheet-section:first-child { border-top: 0; }
+.sheet-section h3 { margin: 0 0 8px; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.sheet-list { display: grid; gap: 2px; }
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 10px;
+  border-radius: 12px;
+  color: var(--text);
+  text-align: left;
+}
+.sheet-item:hover:not(:disabled) { background: var(--surface-tint); }
+.sheet-item:disabled { opacity: .45; cursor: default; }
+.sheet-item.danger { color: var(--danger); }
+.sheet-item-icon { display: grid; place-items: center; width: 20px; color: var(--text-2); }
+.sheet-item.danger .sheet-item-icon { color: var(--danger); }
+.sheet-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sheet-item-text strong { font-size: 14px; font-weight: 500; }
+.sheet-item-text small { color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.sheet-item-chevron { color: var(--text-3); font-size: 18px; line-height: 1; }
+.sheet-cancel {
+  display: none;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+  border-radius: 14px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 15px;
+}
+
+@keyframes sheet-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+@media (max-width: 760px) {
+  .sheet-backdrop { align-items: flex-end; padding: 0; }
+  .sheet-panel {
+    width: 100%;
+    max-height: 86vh;
+    border-radius: 20px 20px 0 0;
+    animation: sheet-slide .24s cubic-bezier(.22, 1, .36, 1);
+  }
+  .sheet-grip { display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--line-strong); flex-shrink: 0; }
+  .sheet-head { padding: 8px 20px 4px; }
+  .sheet-head h2 { font-size: 16px; }
+  .sheet-body { padding: 4px 12px calc(12px + env(safe-area-inset-bottom)); }
+  .sheet-section { padding: 8px 8px 12px; }
+  .sheet-section h3 { padding: 0 8px; }
+  .sheet-item { min-height: 56px; padding: 12px 8px; }
+  .sheet-item-text strong { font-size: 15px; }
+  .sheet-item-text small { font-size: 13px; }
+  .sheet-cancel { display: block; }
+}
+@keyframes sheet-slide { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-backdrop, .sheet-panel { animation: none; }
+}
+
+/* e-ink keeps the same structure with ink-only strokes, no shadow or motion */
+.theme-eink .sheet-panel { border: 1px solid #000; box-shadow: none; animation: none; }
+.theme-eink .sheet-backdrop { background: rgba(0, 0, 0, .35); animation: none; }
+.theme-eink .sheet-section h3, .theme-eink .sheet-item-text small, .theme-eink .sheet-item-icon, .theme-eink .sheet-close { color: #111; }
+.theme-eink .sheet-close, .theme-eink .sheet-cancel { border: 1px solid #000; background: #fff; }

@@ -64,9 +64,9 @@ try {
   assert.equal(await blobCount(), 3, 'three books uploaded');
   await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().getByRole('button', { name: '编辑', exact: true }).click();
   await dialog.waitFor();
-  page.once('dialog', d => d.accept());
   const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/api/blobs/') && r.ok());
   await dialog.getByRole('button', { name: '彻底删除' }).click();
+  await page.locator('dialog.dialog-panel').getByRole('button', { name: '彻底删除', exact: true }).click();
   await deleted;
   await page.getByText('已彻底删除', { exact: true }).waitFor();
   await page.waitForFunction(() => !document.body.innerText.includes('标签测试一'));

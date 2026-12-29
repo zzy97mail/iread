@@ -18,7 +18,9 @@ import { extractBookMetadata, shrinkCover } from './lib/metadata';
 import { Settings } from './Settings';
 import { parseTxtChapters, chapterAt } from './lib/txt';
 import { Icon } from './Icon';
-import { DataTools } from './DataTools';
+import { useDataTools } from './DataTools';
+import { confirmDialog, promptDialog, DialogHost } from './Dialog';
+import { Sheet, SheetSectionList, type SheetSection } from './Sheet';
 
 type Page = 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -158,7 +160,14 @@ export default function App() {
   };
   const deleteCurrentAccount = async () => {
     if (!user) return;
-    const password = prompt('注销账号会删除云端账号和所有数据，且无法恢复。输入密码确认：');
+    const password = await promptDialog({
+      title: '注销账号',
+      message: `将永久删除账号「${user.username}」以及云端保存的全部书籍、笔记、进度与设置，无法恢复。请输入登录密码确认。`,
+      inputType: 'password',
+      placeholder: '登录密码',
+      confirmText: '确认注销',
+      danger: true,
+    });
     if (!password) return;
     try {
       await deleteAccount(password);
@@ -293,6 +302,7 @@ export default function App() {
       </>}
     </main>
     {toast && <div className="toast" role="status">{toast}</div>}
+    <DialogHost />
   </div>;
 }
 
@@ -353,14 +363,15 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
     } catch { notify('无法读取文件元数据'); }
   };
   const newCollection = async () => {
-    const name = prompt('合集名称');
+    const name = await promptDialog({ title: '新建合集', placeholder: '合集名称，如：正在读', confirmText: '创建' });
     if (!name?.trim()) return;
     try { await addCollection(name.trim()); setCollections(await listCollections()); } catch { notify('无法创建合集'); }
   };
   const removeCollection = async () => {
     const id = collectionId;
     const col = collections.find(c => c.id === id);
-    if (!col || !confirm(`删除合集“${col.name}”？书籍会保留在书架上。`)) return;
+    if (!col) return;
+    if (!await confirmDialog({ title: '删除合集', message: `删除合集“${col.name}”后，其中的书籍仍保留在书架上。`, confirmText: '删除合集', danger: true })) return;
     try { await deleteCollection(id); setCollectionId('all'); setCollections(await listCollections()); await reload(); } catch { notify('无法删除合集'); }
   };
   const download = async (book: Book) => {
@@ -373,11 +384,11 @@ function Shelf({ books, onImport, onOpen, reload, notify, offline, importItems, 
     finally { setBusy(''); }
   };
   const remove = async (book: Book) => {
-    if (!confirm(`确定从所有设备的书架移除《${book.title}》吗？本机副本也会删除。`)) return;
+    if (!await confirmDialog({ title: '从书架移除', message: `《${book.title}》会从所有设备的书架移除，本机副本也会删除。`, confirmText: '移除', danger: true })) return;
     await deleteBook(book.id); await reload();
   };
   const purge = async (book: Book) => {
-    if (!confirm(`彻底删除《${book.title}》会删除云端文件、标注、书签和阅读记录，且无法恢复。确定继续吗？`)) return;
+    if (!await confirmDialog({ title: '彻底删除书籍', message: `《${book.title}》的云端文件、标注、书签和阅读记录会一并删除，无法恢复。`, confirmText: '彻底删除', danger: true })) return;
     if (book.blobId) {
       if (offline) return notify('离线时无法删除云端文件，请联网后重试');
       try {
@@ -564,67 +575,104 @@ function AuthScreen({ onAuthed, onGuest, guest = false }: {
     {onGuest && <button className="link-button" onClick={onGuest}>{guest ? '返回本地书架' : '先不登录，本地阅读'}</button>}</div></div>;
 }
 
+type AccountPanel = 'data' | 'security' | null;
+
 function Account({ user, guest, offline, books, syncState, onSync, onSettings, onAdmin, onChangePassword, onSignOut, onLogin, notify, onDeleteAccount }: {
   user: UserInfo | null; guest: boolean; offline: boolean; books: Book[]; syncState: SyncState; onSync: () => void;
   onSettings: () => void; onAdmin: () => void; onChangePassword: () => void; onSignOut: () => void; onLogin: () => void;
   notify: (message: string) => void; onDeleteAccount: () => void;
 }) {
-  if (guest) return <section className="page-content account-page">
-    <div className="page-heading"><div><h1>我的</h1><p className="muted">本地模式 · 数据只保存在此浏览器</p></div></div>
-    <div className="profile-card">
-      <div className="avatar">本</div>
-      <div><strong>本地模式</strong><small>登录后可同步到其他设备</small></div>
-    </div>
-    <h2 className="section-label">账号与数据</h2>
-    <div className="account-list">
-      <button type="button" className="account-row" aria-label="登录以同步" onClick={onLogin}>
-        <span className="row-icon"><Icon name="user" size={18} /></span>
-        <span className="row-text"><strong>登录以同步</strong><small>登录会把本地书、笔记和进度合并进账号</small></span>
-        <span className="chevron"><Icon name="chevron" size={18} /></span>
-      </button>
-      <button type="button" className="account-row" aria-label="阅读设置" onClick={onSettings}>
-        <span className="row-icon"><Icon name="settings" size={18} /></span>
-        <span className="row-text"><strong>阅读设置</strong><small>主题、字体、排版与墨水屏</small></span>
-        <span className="chevron"><Icon name="chevron" size={18} /></span>
-      </button>
-    </div>
-    <DataTools notify={notify} />
-  </section>;
-  if (!user) return null;
+  const [panel, setPanel] = useState<AccountPanel>(null);
+  const { busy, exportData, restoreData, clearLocal } = useDataTools(notify);
+  const closePanel = () => setPanel(null);
+
+  const dataItems = [
+    {
+      label: '导出备份', hint: '把书籍、笔记、进度和设置打包成一个文件', icon: <Icon name="download" size={18} />,
+      disabled: busy, keepOpen: true, onSelect: () => void exportData(),
+    },
+    {
+      label: '恢复备份', hint: '从备份文件合并书籍和阅读数据', icon: <Icon name="upload" size={18} />,
+      disabled: busy, keepOpen: true, onSelect: () => void restoreData(),
+    },
+    {
+      label: '清除本机数据', hint: guest ? '删除这个浏览器里保存的全部书籍和本地缓存' : '删除本机缓存，云端已同步的数据会保留',
+      icon: <Icon name="trash" size={18} />, danger: true, disabled: busy, keepOpen: true, onSelect: () => void clearLocal(),
+    },
+  ];
+
+  const securityItems = [
+    {
+      label: '修改密码', hint: offline ? '离线时不可用' : '修改后所有设备需要重新登录', icon: <Icon name="lock" size={18} />,
+      disabled: offline, onSelect: onChangePassword,
+    },
+    {
+      label: '退出登录', hint: '退出当前账号，本机数据保留', icon: <Icon name="logout" size={18} />, onSelect: onSignOut,
+    },
+    {
+      label: '注销账号', hint: '永久删除云端账号和全部数据，无法恢复', icon: <Icon name="trash" size={18} />, danger: true,
+      keepOpen: true, onSelect: () => { closePanel(); onDeleteAccount(); },
+    },
+  ];
+
   return <section className="page-content account-page">
-    <div className="page-heading"><div><h1>我的</h1><p className="muted">管理账号与阅读设置</p></div></div>
+    <div className="page-heading"><div><h1>我的</h1><p className="muted">{guest ? '本地模式 · 数据只保存在此浏览器' : '管理账号与阅读设置'}</p></div></div>
     <div className="profile-card">
-      <div className="avatar">{user.username.slice(0, 1).toUpperCase()}</div>
-      <div><strong>{user.username}</strong><small>{user.isAdmin ? '管理员' : '读者'}</small></div>
+      <div className="avatar">{guest ? '本' : (user?.username.slice(0, 1).toUpperCase() ?? '?')}</div>
+      <div className="profile-text">
+        <strong>{guest ? '本地模式' : user?.username}</strong>
+        <small>{guest ? '登录后可同步到其他设备' : (user?.isAdmin ? '管理员' : '读者')}</small>
+      </div>
     </div>
-    <h2 className="section-label">账号与设置</h2>
+
+    {guest ? <>
+      <h2 className="section-label">账号</h2>
+      <div className="account-list">
+        <button type="button" className="account-row" aria-label="登录以同步" onClick={onLogin}>
+          <span className="row-icon"><Icon name="user" size={18} /></span>
+          <span className="row-text"><strong>登录以同步</strong><small>登录会把本地书、笔记和进度合并进账号</small></span>
+          <span className="chevron"><Icon name="chevron" size={18} /></span>
+        </button>
+      </div>
+    </> : null}
+
+    <h2 className="section-label">设置与数据</h2>
     <div className="account-list">
       <button type="button" className="account-row" aria-label="阅读设置" onClick={onSettings}>
         <span className="row-icon"><Icon name="settings" size={18} /></span>
         <span className="row-text"><strong>阅读设置</strong><small>主题、字体、排版与墨水屏</small></span>
         <span className="chevron"><Icon name="chevron" size={18} /></span>
       </button>
-      {user.isAdmin && !offline && <button type="button" className="account-row" aria-label="管理控制台" onClick={onAdmin}>
+      <button type="button" className="account-row" aria-label="数据与备份" onClick={() => setPanel('data')}>
+        <span className="row-icon"><Icon name="download" size={18} /></span>
+        <span className="row-text"><strong>数据与备份</strong><small>导出、恢复与清除本机数据</small></span>
+        <span className="chevron"><Icon name="chevron" size={18} /></span>
+      </button>
+      {!guest && user?.isAdmin && !offline && <button type="button" className="account-row" aria-label="管理控制台" onClick={onAdmin}>
         <span className="row-icon"><Icon name="admin" size={18} /></span>
         <span className="row-text"><strong>管理控制台</strong><small>用户、设备、存储与日志</small></span>
         <span className="chevron"><Icon name="chevron" size={18} /></span>
       </button>}
-      <button type="button" className="account-row" disabled={offline} aria-label="修改密码" onClick={onChangePassword}>
-        <span className="row-icon"><Icon name="lock" size={18} /></span>
-        <span className="row-text"><strong>修改密码</strong><small>{offline ? '离线时不可用' : '修改后所有设备需要重新登录'}</small></span>
-        <span className="chevron"><Icon name="chevron" size={18} /></span>
-      </button>
-      <button type="button" className="account-row danger" aria-label="退出登录" onClick={onSignOut}>
-        <span className="row-icon"><Icon name="logout" size={18} /></span>
-        <span className="row-text"><strong>退出登录</strong><small>退出当前账号</small></span>
-      </button>
-      <button type="button" className="account-row danger" aria-label="注销账号" onClick={onDeleteAccount}>
-        <span className="row-icon"><Icon name="trash" size={18} /></span>
-        <span className="row-text"><strong>注销账号</strong><small>删除云端账号和所有数据，无法恢复</small></span>
-      </button>
     </div>
-    <SyncCenter state={syncState} offline={offline} books={books} onSync={onSync} />
-    <DataTools notify={notify} />
+
+    {!guest && user && <>
+      <h2 className="section-label">账号与安全</h2>
+      <div className="account-list">
+        <button type="button" className="account-row" aria-label="账号与安全" onClick={() => setPanel('security')}>
+          <span className="row-icon"><Icon name="lock" size={18} /></span>
+          <span className="row-text"><strong>账号与安全</strong><small>修改密码、退出登录、注销账号</small></span>
+          <span className="chevron"><Icon name="chevron" size={18} /></span>
+        </button>
+      </div>
+      <SyncCenter state={syncState} offline={offline} books={books} onSync={onSync} />
+    </>}
+
+    {panel === 'data' && <Sheet title="数据与备份" onClose={closePanel}>
+      <SheetSectionList sections={[{ title: '本机与备份', items: dataItems }]} onClose={closePanel} />
+    </Sheet>}
+    {panel === 'security' && <Sheet title="账号与安全" onClose={closePanel}>
+      <SheetSectionList sections={[{ title: `账号：${user?.username ?? ''}`, items: securityItems }]} onClose={closePanel} />
+    </Sheet>}
   </section>;
 }
 

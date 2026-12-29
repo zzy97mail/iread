@@ -58,6 +58,8 @@ try {
   await second.getByText('同步冲突').waitFor({ state: 'hidden' });
   await second.getByRole('button', { name: '阅读设置' }).click();
   await second.getByRole('heading', { name: '阅读设置' }).waitFor();
+  // The keep-local write reaches the UI when the follow-up sync finishes and reloads settings.
+  await second.waitForFunction(() => document.querySelector('select[aria-label="主题"]')?.value === 'sepia', null, { timeout: 10000 });
   assert.equal(await second.getByLabel('主题').inputValue(), 'sepia', 'local setting is kept after recovery');
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: sync conflict visible and keep-local recovery');
