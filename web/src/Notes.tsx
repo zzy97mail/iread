@@ -59,6 +59,25 @@ export function notesToCsv(rows: NoteRow[], books: Book[]): string {
   return lines.join('\n');
 }
 
+/** Export the current selection as machine-readable JSON. */
+export function notesToJson(rows: NoteRow[], books: Book[]): string {
+  const titles = new Map(books.map(b => [b.id, b.title]));
+  return JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    notes: rows.map(r => ({
+      kind: r.kind,
+      bookId: r.bookId,
+      bookTitle: titles.get(r.bookId) || '',
+      chapter: r.chapter || '',
+      percent: r.percent ?? null,
+      createdAt: r.createdAt,
+      createdAtText: new Date(r.createdAt).toISOString(),
+      text: r.text,
+      note: r.note || '',
+    })),
+  }, null, 2);
+}
+
 export function Notes({ books, onOpen }: {
   books: Book[];
   /** Open the book at the annotation/bookmark position. */
@@ -131,6 +150,7 @@ export function Notes({ books, onOpen }: {
       <div className="notes-export">
         <button disabled={!shown.length} onClick={() => download('iread-notes.md', notesToMarkdown(shown, books), 'text/markdown;charset=utf-8')}>导出 Markdown</button>
         <button disabled={!shown.length} onClick={() => download('iread-notes.csv', notesToCsv(shown, books), 'text/csv;charset=utf-8')}>导出 CSV</button>
+        <button disabled={!shown.length} onClick={() => download('iread-notes.json', notesToJson(shown, books), 'application/json;charset=utf-8')}>导出 JSON</button>
       </div>
     </div>
     <div className="notes-toolbar">

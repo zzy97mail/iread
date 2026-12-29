@@ -47,6 +47,7 @@ async function collectDirty(): Promise<SyncChange[]> {
         title: b.title, author: b.author, format: b.format, size: b.size, sha256: b.sha256,
         blobId: b.blobId, addedAt: b.addedAt, updatedAt: b.updatedAt, lastOpenedAt: b.lastOpenedAt,
         totalChars: b.totalChars, status: b.status, cover: b.cover ?? '', collectionId: b.collectionId ?? null,
+        tags: b.tags ?? [],
       },
     });
   }
@@ -144,7 +145,7 @@ async function markClean(changes: SyncChange[]) {
 }
 
 // ---------- PULL / APPLY ----------
-async function applyRemote(changes: SyncChange[]) {
+async function applyRemote(changes: SyncChange[], dirty = false) {
   await db.transaction('rw', [db.books, db.progress, db.annotations, db.bookmarks, db.sessions, db.meta, db.collections, db.fonts], async () => {
     for (const c of changes) {
       seedHlc(c.hlc);
@@ -153,7 +154,7 @@ async function applyRemote(changes: SyncChange[]) {
         const cur = await db.books.get(c.id);
         if (cur && cur.hlc && cur.hlc >= c.hlc) continue;
         if (c.deleted) {
-          if (cur) await db.books.update(c.id, { deleted: true, hlc: c.hlc, dirty: false, updatedAt: (c.updatedAt as number) || Date.now() });
+          if (cur) await db.books.update(c.id, { deleted: true, hlc: c.hlc, dirty, updatedAt: (c.updatedAt as number) || Date.now() });
           continue;
         }
         const next: Book = {
@@ -172,9 +173,10 @@ async function applyRemote(changes: SyncChange[]) {
           status: (data.status as Book['status']) ?? cur?.status,
           cover: typeof data.cover === 'string' && data.cover ? data.cover : cur?.cover,
           collectionId: (data.collectionId as string | null | undefined) ?? cur?.collectionId,
+          tags: Array.isArray(data.tags) ? data.tags.map(String).filter(Boolean) : cur?.tags,
           source: cur?.source ?? 'server',
           hlc: c.hlc,
-          dirty: false,
+          dirty,
           deleted: false,
         };
         await db.books.put(next);
@@ -188,7 +190,7 @@ async function applyRemote(changes: SyncChange[]) {
           updatedAt: Number(data.updatedAt ?? c.updatedAt ?? Date.now()),
           deleted: !!c.deleted,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
         } as Collection);
       } else if (c.kind === 'font') {
         const cur = await db.fonts.get(c.id);
@@ -206,7 +208,7 @@ async function applyRemote(changes: SyncChange[]) {
           data: existingBlob ?? cur?.data,
           deleted: !!c.deleted,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
         } as FontEntry);
       } else if (c.kind === 'progress') {
         const cur = await db.progress.get(c.id);
@@ -222,7 +224,7 @@ async function applyRemote(changes: SyncChange[]) {
           updatedAt: Number(data.updatedAt ?? c.updatedAt ?? Date.now()),
           deviceId: data.deviceId as string | undefined,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
           deleted: !!c.deleted,
         } as Progress);
         if (!c.deleted) await db.books.update(c.id, { lastOpenedAt: Number(data.updatedAt ?? Date.now()) });
@@ -243,7 +245,7 @@ async function applyRemote(changes: SyncChange[]) {
           updatedAt: Number(data.updatedAt ?? Date.now()),
           deleted: !!c.deleted,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
         });
       } else if (c.kind === 'bookmark') {
         const cur = await db.bookmarks.get(c.id);
@@ -259,7 +261,7 @@ async function applyRemote(changes: SyncChange[]) {
           updatedAt: Number(data.updatedAt ?? Date.now()),
           deleted: !!c.deleted,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
         } as Bookmark);
       } else if (c.kind === 'session') {
         const cur = await db.sessions.get(c.id);
@@ -275,7 +277,7 @@ async function applyRemote(changes: SyncChange[]) {
           updatedAt: Number(c.updatedAt ?? Date.now()),
           deleted: !!c.deleted,
           hlc: c.hlc,
-          dirty: false,
+          dirty,
         } as ReadingSession);
       } else if (c.kind === 'setting' && c.id === SETTINGS_META_KEY) {
         const meta = await db.meta.get(SETTINGS_META_KEY + ':hlc');
@@ -285,7 +287,8 @@ async function applyRemote(changes: SyncChange[]) {
         const merged = { ...local, ...remote };
         await db.meta.put({ key: SETTINGS_META_KEY, value: JSON.stringify(merged) });
         await db.meta.put({ key: SETTINGS_META_KEY + ':hlc', value: c.hlc });
-        await db.meta.delete('sync:setting:' + SETTINGS_META_KEY);
+        if (dirty) await db.meta.put({ key: 'sync:setting:' + SETTINGS_META_KEY, value: JSON.stringify({ data: merged, hlc: c.hlc, dirty: true }) });
+        else await db.meta.delete('sync:setting:' + SETTINGS_META_KEY);
       }
     }
   });
@@ -299,6 +302,25 @@ async function applyRejected(rejected: RejectedSyncChange[]) {
     .filter((r) => r.reason === 'stale' && r.hlc)
     .map((r) => ({ kind: r.kind, id: r.id, hlc: r.hlc!, deleted: r.deleted, data: r.data, updatedAt: Date.now() }));
   if (remote.length) await applyRemote(remote);
+}
+
+export interface SyncConflict {
+  kind: string; id: string; at: number; localHlc: string; serverHlc: string;
+  local: { deleted?: boolean; data?: unknown };
+  server: { deleted?: boolean; data?: unknown };
+}
+const conflictKey = (kind: string, id: string) => `conflict:${kind}:${id}`;
+
+/** Keep the local version of a conflict: write it back with a newer HLC and mark it for upload. */
+export async function resolveConflictKeepLocal(conflict: SyncConflict): Promise<void> {
+  const hlc = nextHlc();
+  await applyRemote([{ kind: conflict.kind, id: conflict.id, hlc, deleted: !!conflict.local.deleted,
+    data: conflict.local.data, updatedAt: Date.now() }], true);
+  await db.meta.delete(conflictKey(conflict.kind, conflict.id));
+}
+/** Server copy already won; just remove the pending conflict record. */
+export async function dismissConflict(conflict: SyncConflict): Promise<void> {
+  await db.meta.delete(conflictKey(conflict.kind, conflict.id));
 }
 
 async function syncFiles() {
@@ -348,6 +370,21 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
       const res = await push(getDeviceId(), batch);
       pushed += res.applied;
       rejectedCount += res.rejected.length;
+      const localByKey = new Map(batch.map(c => [c.kind + ':' + c.id, c]));
+      for (const rejection of res.rejected) {
+        if (rejection.reason !== 'stale' || !rejection.hlc) continue;
+        const local = localByKey.get(rejection.kind + ':' + rejection.id);
+        if (!local) continue;
+        if (JSON.stringify({ deleted: !!local.deleted, data: local.data ?? null }) ===
+            JSON.stringify({ deleted: !!rejection.deleted, data: rejection.data ?? null })) continue;
+        const conflict: SyncConflict = {
+          kind: rejection.kind, id: rejection.id, at: Date.now(),
+          localHlc: local.hlc, serverHlc: rejection.hlc,
+          local: { deleted: !!local.deleted, data: local.data },
+          server: { deleted: !!rejection.deleted, data: rejection.data },
+        };
+        await db.meta.put({ key: conflictKey(conflict.kind, conflict.id), value: JSON.stringify(conflict) });
+      }
       await applyRejected(res.rejected);
       const failed = new Set(res.rejected.filter(r => r.reason !== 'stale' || !r.hlc).map(r => r.kind + ':' + r.id));
       if (failed.size) failures.push(`${failed.size} 条变更未被服务器接受`);

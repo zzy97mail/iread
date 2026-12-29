@@ -115,6 +115,10 @@ export function changePassword(current: string, next: string) {
   return request<{ ok: boolean }>('/me/password', { method: 'POST', body: JSON.stringify({ current, new: next }) });
 }
 
+export function deleteAccount(password: string) {
+  return request<{ ok: boolean }>('/me', { method: 'DELETE', body: JSON.stringify({ password }) });
+}
+
 // ---------- sync ----------
 export interface SyncChange {
   seq?: number;

@@ -1,6 +1,8 @@
 // v0.9 feature smoke: custom fonts, notes page, collection + metadata editing, e-ink options.
 // Run only against a disposable local instance (creates an account and uploads data).
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './test-browser.mjs';
 
@@ -55,13 +57,18 @@ try {
   await page.getByRole('button', { name: '取消' }).click();
 
   // custom font upload (real system font file)
+  await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   await page.getByRole('heading', { name: '阅读设置' }).waitFor();
-  const fontPath = 'C:/Windows/Fonts/arial.ttf';
+  const fontPath = process.env.IREAD_TEST_FONT || (process.platform === 'win32'
+    ? 'C:/Windows/Fonts/arial.ttf'
+    : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
+  assert.ok(existsSync(fontPath), `测试字体不存在：${fontPath}（可用 IREAD_TEST_FONT 指定）`);
+  const fontName = basename(fontPath, extname(fontPath));
   await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
-  await page.getByText('已导入字体 arial').waitFor();
+  await page.getByText(`已导入字体 ${fontName}`).waitFor();
   await page.locator('.font-list li').first().waitFor();
-  await page.getByLabel('正文字体').selectOption({ label: 'arial' });
+  await page.getByLabel('正文字体').selectOption({ label: fontName });
   await page.waitForTimeout(300);
   await page.getByLabel('墨水屏适配').check();
   await page.getByLabel('沉浸阅读').check();
@@ -69,19 +76,20 @@ try {
   // settings persist across reload
   await page.reload();
   await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   await page.locator('.font-list li').first().waitFor();
   assert.equal(await page.getByLabel('墨水屏适配').isChecked(), true);
   assert.equal(await page.getByLabel('沉浸阅读').isChecked(), true);
   assert.equal(await page.getByLabel('正文字体').inputValue(), 'custom', 'custom font stays selected after reload');
-  assert.equal(await page.getByLabel('正文字体').locator('option:checked').innerText(), 'arial');
+  assert.equal(await page.getByLabel('正文字体').locator('option:checked').innerText(), fontName);
   // font binary synced to server
   const token = await page.evaluate(() => sessionStorage.getItem('iread.token'));
   assert.ok(token, 'token present');
   const list = await fetch(new URL('/api/blobs?kind=font', baseURL), { headers: { Authorization: `Bearer ${token}` } });
   assert.equal(list.status, 200);
   const body = await list.json();
-  assert.ok(JSON.stringify(body).includes('arial.ttf'), 'font uploaded to server');
+  assert.ok(JSON.stringify(body).includes(`${fontName}.ttf`), 'font uploaded to server');
 
   // reader with custom font + eink/immersive classes
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();

@@ -153,6 +153,7 @@ try {
   await first.setViewportSize({ width: 360, height: 720 });
   const checkWidth = async page => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'horizontal overflow');
   await checkWidth(first);
+  await first.getByRole('button', { name: '我的', exact: true }).click();
   await first.getByRole('button', { name: '阅读设置' }).click();
   await first.locator('.setting-row select').first().selectOption('eink');
   await first.locator('.app-shell.theme-eink').waitFor();
@@ -231,6 +232,7 @@ try {
   await first.getByText('同步完成', { exact: true }).waitFor();
   await second.getByRole('button', { name: /同步/ }).click();
   await second.getByRole('button', { name: '下载《上传重试》' }).waitFor();
+  await first.getByRole('button', { name: '我的', exact: true }).click();
   await first.getByRole('button', { name: '退出登录' }).click();
   await first.getByRole('button', { name: '进入书架' }).waitFor();
   await signIn(first, `${username}-other`, true);

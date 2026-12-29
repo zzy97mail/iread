@@ -17,6 +17,7 @@ export interface Book {
   status?: BookStatus;
   /** shelf group (collection id), undefined = ungrouped */
   collectionId?: string;
+  tags?: string[];
   deleted?: boolean;
   dirty?: boolean;
   hlc?: string;
@@ -107,6 +108,8 @@ export interface ReaderSettings {
   uiFont?: string;
   justify: boolean;
   hyphenate: boolean;
+  /** first-line indent for flowing EPUB paragraphs */
+  indent: boolean;
   fontBold: boolean;
   /** max width of the reading column in px when in scrolled mode */
   flow: 'paginated' | 'scrolled';

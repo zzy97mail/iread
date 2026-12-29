@@ -298,7 +298,51 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	writeJSON(w, http.StatusOK, s.authUserJSON(u))
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, s.authUserJSON(u))
+	case http.MethodDelete:
+		var req struct {
+			Password string `json:"password"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", "请求格式错误")
+			return
+		}
+		if !verifyPassword(req.Password, u.PassHash) {
+			writeErr(w, http.StatusUnauthorized, "bad_credentials", "密码不正确")
+			return
+		}
+		if u.IsAdmin {
+			var admins int
+			if err := s.store.db.QueryRow(`SELECT COUNT(*) FROM users WHERE is_admin=1 AND disabled=0`).Scan(&admins); err != nil {
+				writeErr(w, http.StatusInternalServerError, "db_error", "无法检查管理员数量")
+				return
+			}
+			if admins <= 1 {
+				writeErr(w, http.StatusBadRequest, "last_admin", "至少需要保留一个可用管理员")
+				return
+			}
+		}
+		rows, err := s.store.db.Query(`SELECT sha256, kind FROM blobs WHERE user_id=?`, u.ID)
+		if err == nil {
+			for rows.Next() {
+				var sha, kind string
+				if rows.Scan(&sha, &kind) == nil {
+					_ = s.blobs.Delete(r.Context(), fmtS3Key(u.ID, kind, sha))
+				}
+			}
+			rows.Close()
+		}
+		if _, err := s.store.db.Exec(`DELETE FROM users WHERE id=?`, u.ID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", "注销失败")
+			return
+		}
+		s.store.audit(nil, u.Username, "account_delete", "")
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		methodNotAllowed(w)
+	}
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

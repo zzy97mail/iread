@@ -1,6 +1,8 @@
 // v0.10 feature smoke: interface font, highlight colors, notes jump-to-source, e-ink refresh interval.
 // Run only against a disposable local instance (creates an account and uploads data).
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './test-browser.mjs';
 
@@ -30,13 +32,19 @@ try {
   await page.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });
 
   // 1) interface font: upload a real font, select it as 界面字体, it applies to the app shell.
+  await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   await page.getByRole('heading', { name: '阅读设置' }).waitFor();
   const defaultShell = await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily);
   assert.ok(!/iRead-/.test(defaultShell), 'shell uses system font by default');
-  await page.locator('input[type=file][accept*=".ttf"]').setInputFiles('C:/Windows/Fonts/arial.ttf');
-  await page.getByText('已导入字体 arial').waitFor();
-  await page.getByLabel('界面字体').selectOption({ label: 'arial' });
+  const fontPath = process.env.IREAD_TEST_FONT || (process.platform === 'win32'
+    ? 'C:/Windows/Fonts/arial.ttf'
+    : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
+  assert.ok(existsSync(fontPath), `测试字体不存在：${fontPath}（可用 IREAD_TEST_FONT 指定）`);
+  const fontName = basename(fontPath, extname(fontPath));
+  await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
+  await page.getByText(`已导入字体 ${fontName}`).waitFor();
+  await page.getByLabel('界面字体').selectOption({ label: fontName });
   await page.waitForFunction(() => /iRead-/.test(getComputedStyle(document.querySelector('.app-shell')).fontFamily));
   await page.waitForTimeout(400);
   assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font applied to shell');
@@ -46,6 +54,7 @@ try {
   await page.waitForTimeout(300);
   await page.reload();
   await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   assert.equal(await page.getByLabel('墨水屏刷新间隔').inputValue(), '4', 'e-ink refresh interval persists');
   assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font survives reload');

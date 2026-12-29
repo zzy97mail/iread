@@ -49,6 +49,129 @@ export function selectAccountDatabase(accountId: number): void {
   db = new IReadDB(name);
 }
 
+export const GUEST_DB_NAME = 'iread-guest';
+export function selectGuestDatabase(): void {
+  if (db?.name === GUEST_DB_NAME) return;
+  db?.close();
+  db = new IReadDB(GUEST_DB_NAME);
+}
+
+/**
+ * Move the anonymous local library into an account database. Existing account
+ * records win on conflict, books are deduplicated by sha256, and the guest
+ * database is cleared only after a successful merge. Safe to retry.
+ */
+export async function mergeGuestIntoAccount(accountId: number): Promise<{ books: number; annotations: number; bookmarks: number; sessions: number }> {
+  const guest = new IReadDB(GUEST_DB_NAME);
+  const target = new IReadDB(`iread-account-${accountId}`);
+  const summary = { books: 0, annotations: 0, bookmarks: 0, sessions: 0 };
+  try {
+    await guest.open();
+    await target.open();
+    const [guestCollections, guestBooks, guestProgress, guestAnnotations, guestBookmarks, guestSessions, guestFonts, guestSettings] = await Promise.all([
+      guest.collections.toArray(), guest.books.toArray(), guest.progress.toArray(), guest.annotations.toArray(),
+      guest.bookmarks.toArray(), guest.sessions.toArray(), guest.fonts.toArray(), guest.meta.get(SETTINGS_META_KEY),
+    ]);
+
+    const accountCollections = await target.collections.toArray();
+    const collectionMap = new Map<string, string>();
+    for (const c of guestCollections) {
+      if (c.deleted) continue;
+      const existing = accountCollections.find(x => !x.deleted && x.name === c.name);
+      if (existing) { collectionMap.set(c.id, existing.id); continue; }
+      let id = c.id;
+      if (await target.collections.get(id)) id = randomId('c');
+      const next = { ...c, id, dirty: true, hlc: nextHlc(), updatedAt: Date.now() };
+      await target.collections.put(next);
+      accountCollections.push(next);
+      collectionMap.set(c.id, id);
+    }
+
+    const accountBooks = await target.books.toArray();
+    const bookMap = new Map<string, string>();
+    for (const b of guestBooks) {
+      const same = !b.deleted ? accountBooks.find(x => !x.deleted && x.sha256 === b.sha256) : undefined;
+      let targetId: string;
+      if (same) targetId = same.id;
+      else {
+        targetId = b.id;
+        if (await target.books.get(targetId)) targetId = randomId('b');
+        const next = {
+          ...b, id: targetId, collectionId: b.collectionId ? collectionMap.get(b.collectionId) : undefined,
+          dirty: true, hlc: nextHlc(), updatedAt: b.updatedAt || Date.now(),
+        };
+        await target.books.put(next);
+        accountBooks.push(next);
+        summary.books++;
+      }
+      bookMap.set(b.id, targetId);
+      if (!b.deleted) {
+        const file = await guest.files.get(b.id);
+        if (file && !(await target.files.get(targetId))) await target.files.put({ ...file, id: targetId });
+      }
+    }
+
+    for (const p of guestProgress) {
+      const targetId = bookMap.get(p.bookId);
+      if (!targetId || p.deleted) continue;
+      const existing = await target.progress.get(targetId);
+      if (!existing || (p.updatedAt || 0) > (existing.updatedAt || 0)) {
+        await target.progress.put({ ...p, bookId: targetId, dirty: true, hlc: nextHlc() });
+      }
+    }
+    for (const a of guestAnnotations) {
+      const targetId = bookMap.get(a.bookId);
+      if (!targetId || a.deleted || await target.annotations.get(a.id)) continue;
+      await target.annotations.put({ ...a, bookId: targetId, dirty: true, hlc: nextHlc() });
+      summary.annotations++;
+    }
+    for (const b of guestBookmarks) {
+      const targetId = bookMap.get(b.bookId);
+      if (!targetId || b.deleted || await target.bookmarks.get(b.id)) continue;
+      await target.bookmarks.put({ ...b, bookId: targetId, dirty: true, hlc: nextHlc() });
+      summary.bookmarks++;
+    }
+    for (const s of guestSessions) {
+      const targetId = bookMap.get(s.bookId);
+      if (!targetId || s.deleted || await target.sessions.get(s.id)) continue;
+      await target.sessions.put({ ...s, bookId: targetId, dirty: true, hlc: nextHlc() });
+      summary.sessions++;
+    }
+    for (const f of guestFonts) {
+      if (f.deleted || await target.fonts.get(f.id)) continue;
+      await target.fonts.put({ ...f, dirty: true, hlc: nextHlc() });
+    }
+
+    if (guestSettings && !(await target.meta.get(SETTINGS_META_KEY))) {
+      try {
+        const data = JSON.parse(guestSettings.value) as ReaderSettings;
+        const hlc = nextHlc();
+        await target.meta.bulkPut([
+          { key: SETTINGS_META_KEY, value: guestSettings.value },
+          { key: SETTINGS_META_KEY + ':hlc', value: hlc },
+          { key: 'sync:setting:' + SETTINGS_META_KEY, value: JSON.stringify({ data, hlc, dirty: true }) },
+        ]);
+      } catch { /* Ignore a malformed guest settings row. */ }
+    }
+
+    await guest.transaction('rw', [guest.books, guest.files, guest.progress, guest.annotations, guest.bookmarks, guest.sessions, guest.meta, guest.fonts, guest.collections], async () => {
+      await guest.books.clear();
+      await guest.files.clear();
+      await guest.progress.clear();
+      await guest.annotations.clear();
+      await guest.bookmarks.clear();
+      await guest.sessions.clear();
+      await guest.meta.clear();
+      await guest.fonts.clear();
+      await guest.collections.clear();
+    });
+  } finally {
+    guest.close();
+    target.close();
+  }
+  return summary;
+}
+
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
   fontSize: 19,
@@ -56,6 +179,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   fontFamily: 'serif',
   justify: true,
   hyphenate: false,
+  indent: false,
   fontBold: false,
   flow: 'paginated',
   gap: 6,
@@ -150,6 +274,26 @@ export async function deleteBook(id: string) {
   if (!book) return;
   await db.books.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
   await db.files.delete(id);
+}
+
+/** Permanently remove a book and its local notes, bookmarks, history and file. Tombstones keep other devices in sync. */
+export async function purgeBook(id: string) {
+  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
+    const now = Date.now();
+    if (await db.books.get(id)) await db.books.update(id, { deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    const progress = await db.progress.get(id);
+    if (progress) await db.progress.put({ ...progress, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    for (const a of await db.annotations.where('bookId').equals(id).toArray()) {
+      await db.annotations.put({ ...a, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    }
+    for (const b of await db.bookmarks.where('bookId').equals(id).toArray()) {
+      await db.bookmarks.put({ ...b, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    }
+    for (const s of await db.sessions.where('bookId').equals(id).toArray()) {
+      await db.sessions.put({ ...s, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    }
+    await db.files.delete(id);
+  });
 }
 
 export async function restoreBook(id: string) {
