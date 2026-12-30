@@ -6,7 +6,7 @@ import { useReadingClock } from './lib/useReadingClock';
 import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
-import { decodeText, SUPPORTED_FORMATS } from './lib/util';
+import { countChineseChars, decodeText, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
 import { Home } from './Home';
@@ -1971,6 +1971,14 @@ const READER_THEMES: [ReaderSettings['theme'], string][] = [
   ['paper', '纸张'], ['sepia', '暖棕'], ['night', '夜间'], ['oled', '纯黑'], ['eink', '墨水屏'],
 ];
 
+type ChapterTracker = {
+  mode: 'txt' | 'sections' | 'none';
+  current: string;
+  completed: Set<string>;
+  counts: Map<string, number>;
+  tracking: boolean;
+};
+
 function formatDuration(seconds: number): string {
   const minutes = Math.max(0, Math.round(seconds / 60));
   if (minutes < 1) return '不到 1 分钟';
@@ -2069,6 +2077,29 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const [txtPages, setTxtPages] = useState<{ current: number; total: number } | null>(null);
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
   const scanned = useRef(0);
+  const chapterTracker = useRef<ChapterTracker>({ mode: 'none', current: '', completed: new Set(), counts: new Map(), tracking: false });
+  const resetChapterTracker = useCallback((mode: ChapterTracker['mode']) => {
+    scanned.current = 0;
+    chapterTracker.current = { mode, current: '', completed: new Set(), counts: new Map(), tracking: false };
+  }, []);
+
+  const finishChapter = useCallback((key: string) => {
+    const tracker = chapterTracker.current;
+    if (!key || tracker.completed.has(key)) return;
+    const chars = tracker.counts.get(key) ?? 0;
+    if (chars <= 0) return;
+    tracker.completed.add(key);
+    scanned.current += Math.round(chars);
+  }, []);
+
+  const enterChapter = useCallback((key: string) => {
+    const tracker = chapterTracker.current;
+    if (!tracker.current) { tracker.current = key; return; }
+    if (tracker.current === key) return;
+    if (tracker.tracking) finishChapter(tracker.current);
+    tracker.current = key;
+  }, [finishChapter]);
+
   const searchLocator = useRef<PdfLocator | null>(null);
   const effectiveTheme = bookTheme !== 'inherit' ? bookTheme : settings.theme;
   const effectiveEink = settings.eink || effectiveTheme === 'eink';
@@ -2239,22 +2270,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     window.addEventListener('pointerup', stop);
     window.addEventListener('pointercancel', stop);
   };
-  const lastProgress = useRef(0);
   useEffect(() => {
-    if (!ready) { scanned.current = 0; return; }
-    scanned.current = 0;
-    lastProgress.current = progress;
-    const timer = window.setInterval(() => {
-      if (progress > lastProgress.current) scanned.current += Math.round((progress - lastProgress.current) * (book.totalChars || 0));
-      lastProgress.current = progress;
-    }, 2000);
-    return () => {
-      window.clearInterval(timer);
-      if (progress > lastProgress.current) scanned.current += Math.round((progress - lastProgress.current) * (book.totalChars || 0));
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, book.id, book.totalChars]);
-  useEffect(() => {
+    resetChapterTracker(book.format === 'txt' ? 'txt' : (book.format === 'pdf' || book.format === 'cbz' ? 'none' : 'sections'));
     const container = host.current!;
     const controller = new AbortController();
     const { signal } = controller;
@@ -2295,12 +2312,24 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
             container.replaceChildren(face, pre);
           } else container.replaceChildren(pre);
           const chapters = parseTxtChapters(contents);
+          const chapterCounts = new Map<string, number>();
+          if (chapters.length) {
+            for (let index = 0; index < chapters.length; index++) {
+              const end = chapters[index + 1]?.offset ?? contents.length;
+              chapterCounts.set(`txt:${chapters[index].offset}`, countChineseChars(contents.slice(chapters[index].offset, end)));
+            }
+          } else {
+            chapterCounts.set('txt:0', countChineseChars(contents));
+          }
+          chapterTracker.current.counts = chapterCounts;
           setToc(chapters.map(ch => ({ label: ch.label, href: `txt:${ch.offset}` })));
-          const syncChapter = (fraction: number) => {
+          const syncChapter = (fraction: number, allowComplete = true) => {
             const ch = chapterAt(chapters, fraction, contents.length);
+            const key = ch ? `txt:${ch.offset}` : 'txt:0';
+            enterChapter(key);
+            if (allowComplete && chapterTracker.current.tracking && fraction >= 0.995) finishChapter(key);
             if (ch) { chapter.current = ch.label; setChapterLabel(ch.label); setCurrentHref(`txt:${ch.offset}`); }
           };
-          syncChapter(saved?.fraction ?? 0);
           textView.current = pre;
           paintMarks(pre, marks.current);
           document.addEventListener('selectionchange', () => {
@@ -2370,7 +2399,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
             if (jumpTo.cfi) revealText(pre, jumpTo.cfi, jumpTo.fraction ?? saved?.fraction ?? 0);
             else if (jumpTo.fraction != null) pre.scrollTop = jumpTo.fraction * (pre.scrollHeight - pre.clientHeight);
           }
-          setProgress(saved?.fraction ?? 0);
+          const initialFraction = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
+          syncChapter(initialFraction, false);
+          chapterTracker.current.tracking = true;
+          setProgress(initialFraction);
           pre.addEventListener('scroll', () => {
             const f = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
             const pages = Math.max(1, Math.ceil(pre.scrollHeight / Math.max(1, pre.clientHeight)));
@@ -2394,6 +2426,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           el.addEventListener('load', event => {
             const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
             currentDoc.current = doc;
+            if (chapterTracker.current.mode === 'sections') {
+              const text = doc.body?.textContent ?? '';
+              if (text) chapterTracker.current.counts.set(`section:${index}`, countChineseChars(text));
+            }
             if (window.matchMedia('(pointer: coarse)').matches) {
               const style = doc.createElement('style');
               style.dataset.ireadSelection = '1';
@@ -2570,6 +2606,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           el.addEventListener('create-overlay', redraw, { signal });
           el.addEventListener('relocate', event => {
             const { fraction, cfi, section, tocItem } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem }>).detail;
+            if (section) {
+              const key = `section:${section.current}`;
+              enterChapter(key);
+              if (chapterTracker.current.tracking && (fraction ?? 0) >= 0.995) finishChapter(key);
+            }
             chapter.current = tocItem?.label ?? '';
             setChapterLabel(tocItem?.label ?? '');
             setSectionInfo(section ? { current: section.current, total: section.total } : null);
@@ -2583,6 +2624,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           if (jumpTo?.locator) await el.goTo(jumpTo.locator.page).catch(() => setError('无法跳转到标注位置'));
           else if (jumpTo?.cfi) await el.goTo(jumpTo.cfi).catch(() => setError('无法跳转到标注位置'));
           else if (jumpTo?.fraction != null) await el.goToFraction(jumpTo.fraction).catch(() => setError('无法跳转到标注位置'));
+          chapterTracker.current.tracking = true;
           const nextPage = el.next.bind(el);
           const prevPage = el.prev.bind(el);
           el.next = () => turnPage('next', nextPage);
@@ -2603,7 +2645,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
       textView.current = null;
       container.replaceChildren();
     };
-  }, [book, interact]);
+  }, [book, interact, resetChapterTracker]);
   useEffect(() => {
     if (!ready) return;
     const current = appearanceRef.current;

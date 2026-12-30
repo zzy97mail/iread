@@ -56,9 +56,10 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
     .sort((a, b) => (b.finishedAt ?? b.lastOpenedAt ?? b.updatedAt) - (a.finishedAt ?? a.lastOpenedAt ?? a.updatedAt));
   const finishedRows: Book[][] = [];
   for (let index = 0; index < finishedBooks.length; index += 5) finishedRows.push(finishedBooks.slice(index, index + 5));
-  const yearSessions = sessions.filter(session => !session.deleted && /^\d{4}-\d{2}-\d{2}$/.test(session.dayKey) && session.dayKey.startsWith(`${year}-`));
-  const yearSeconds = yearSessions.reduce((sum, session) => sum + (session.activeSeconds || 0), 0);
-  const yearChars = yearSessions.reduce((sum, session) => sum + (session.chars || 0), 0);
+  const finishedIds = new Set(finishedBooks.map(book => book.id));
+  const finishedSessions = sessions.filter(session => !session.deleted && finishedIds.has(session.bookId));
+  const finishedSeconds = finishedSessions.reduce((sum, session) => sum + (session.activeSeconds || 0), 0);
+  const finishedChars = finishedSessions.reduce((sum, session) => sum + (session.chars || 0), 0);
 
   return <section className="page-content home-page">
     <div className="page-heading home-heading">
@@ -109,8 +110,8 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
         <button type="button" onClick={onShelf}>去书架</button>
       </div>}
       <div className="home-finished-stats">
-        <span><Icon name="clock" size={16} />{homeDuration(yearSeconds)}</span>
-        <span><Icon name="notes" size={16} />{formatCount(yearChars)} 字</span>
+        <span><Icon name="clock" size={16} />{homeDuration(finishedSeconds)}</span>
+        <span><Icon name="notes" size={16} />{formatCount(finishedChars)} 字</span>
       </div>
     </section>
   </section>;

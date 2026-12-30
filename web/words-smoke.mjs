@@ -1,0 +1,123 @@
+// Chapter word count and reading speed: DOM text reports words after a chapter
+// is completed; speed is words divided by reading time.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser, openShelf } from './test-browser.mjs';
+
+const baseURL = process.env.IREAD_TEST_URL;
+assert.equal(new URL(baseURL).hostname, '127.0.0.1');
+const browser = await launchBrowser();
+try {
+  const page = await browser.newPage({ baseURL, viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const text = `第一章 开始\n\n${'甲'.repeat(1000)}\n第二章 继续\n\n${'乙'.repeat(1000)}\n`;
+  const firstChapterChars = text.slice(0, text.indexOf('第二章')).replace(/\s+/g, '').length;
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /立即注册/ }).click();
+  await page.getByLabel('用户名').fill(`words-${Date.now()}`);
+  await page.getByLabel('密码').fill('disposable-words-password');
+  await page.getByRole('button', { name: '注册并开始阅读' }).click();
+  await openShelf(page);
+  await page.locator('input[type=file]').setInputFiles({
+    name: '章节字数测试.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
+  });
+  await page.getByText('已导入 1 本书').waitFor();
+  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
+  await page.locator('.book-card .cover').click();
+  await page.locator('.txt-reader').waitFor();
+  await page.waitForTimeout(1800);
+  // Crossing into chapter two completes chapter one; its counted characters
+  // are far larger than a zero-progress estimate.
+  await page.locator('.txt-reader').evaluate(element => {
+    element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
+    element.dispatchEvent(new Event('scroll'));
+  });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => history.back());
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(400);
+
+  const sessionChars = await page.evaluate(async () => {
+    const databases = await indexedDB.databases();
+    const name = databases.find(database => database.name?.startsWith('iread-account-'))?.name;
+    if (!name) throw new Error('missing account database');
+    return await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const tx = database.transaction('sessions', 'readonly');
+        const get = tx.objectStore('sessions').getAll();
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => {
+          database.close();
+          resolve(get.result.filter(session => !session.deleted).reduce((sum, session) => sum + (session.chars || 0), 0));
+        };
+      };
+    });
+  });
+  assert.equal(sessionChars, firstChapterChars, 'first chapter characters are counted once');
+  assert.ok(sessionChars > 0, 'a completed chapter produces word count');
+
+  await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读统计' }).waitFor();
+  const wordCard = page.locator('.rs-card').filter({ hasText: '阅读字数' });
+  const speedCard = page.locator('.rs-card').filter({ hasText: '阅读速度' });
+  await wordCard.getByText(/1,005字|1005字/).waitFor();
+  assert.match(await speedCard.innerText(), /\d+字\/分/, 'speed is computed from counted words and reading time');
+  assert.ok(await speedCard.innerText() !== '—', 'speed is not empty after a chapter completes');
+  // EPUB/FB2-style books count per spine section. The fixture has two sections
+  // whose non-whitespace text totals 69 characters.
+  await page.getByRole('button', { name: '我的书架', exact: true }).click();
+  await openShelf(page);
+  await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./fixtures/smoke-reader.epub', import.meta.url)));
+  await page.getByText('已导入 1 本书').waitFor();
+  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
+  const epubCard = page.locator('.book-card').filter({ hasText: 'iRead smoke fixture' }).first();
+  const epubId = await epubCard.getAttribute('data-book-id');
+  assert.ok(epubId, 'EPUB book id is available');
+  await epubCard.locator('.cover').click();
+  await page.locator('foliate-view').waitFor();
+  await page.locator('.reader-loading').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !!document.querySelector('foliate-view')?.lastLocation);
+  await page.waitForTimeout(900);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const atEnd = await page.evaluate(() => {
+      const view = document.querySelector('foliate-view');
+      return (view?.lastLocation?.fraction ?? 0) >= 0.999;
+    });
+    if (atEnd) break;
+    await page.evaluate(async () => { await document.querySelector('foliate-view')?.next(); });
+    await page.waitForTimeout(250);
+  }
+  await page.evaluate(() => history.back());
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
+  await page.waitForTimeout(300);
+  const epubChars = await page.evaluate(async bookId => {
+    const databases = await indexedDB.databases();
+    const name = databases.find(database => database.name?.startsWith('iread-account-'))?.name;
+    if (!name) throw new Error('missing account database');
+    return await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const tx = database.transaction('sessions', 'readonly');
+        const get = tx.objectStore('sessions').getAll();
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => {
+          database.close();
+          resolve(get.result.filter(session => !session.deleted && session.bookId === bookId).reduce((sum, session) => sum + (session.chars || 0), 0));
+        };
+      };
+    });
+  }, epubId);
+  assert.equal(epubChars, 69, 'EPUB sections accumulate their text character counts');
+
+  assert.deepEqual(errors, [], 'no page errors');
+  console.log('PASS: chapter word count and reading speed');
+} finally {
+  await browser.close();
+}

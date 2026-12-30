@@ -109,6 +109,31 @@ try {
   assert.equal(await finishedCard.locator('.home-finished-book').count(), 1, 'finished cover is shown');
   assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /15 分钟/, 'year reading time is shown');
   assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /1000 字/, 'year characters are shown');
+  // Time/characters on this card belong to the finished books, not to all books read this year.
+  await page.evaluate(async () => {
+    const databases = await indexedDB.databases();
+    const name = databases.find(database => database.name?.startsWith('iread-account-'))?.name;
+    if (!name) throw new Error('missing account database');
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const tx = database.transaction('sessions', 'readwrite');
+        const dayKey = new Date().toLocaleDateString('sv-SE');
+        const start = new Date(`${dayKey}T11:00:00`).getTime();
+        tx.objectStore('sessions').put({
+          id: 'home-unfinished-session', bookId: 'not-finished-book', startedAt: start, endedAt: start + 3600000,
+          activeSeconds: 3600, chars: 5000, dayKey, updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => { database.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  });
+  await page.waitForTimeout(350);
+  assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /15 分钟/, 'unfinished books do not add time to the finished card');
+  assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /1000 字/, 'unfinished books do not add words to the finished card');
 
   // The finished card's title/expand control opens the annual report.
   await page.getByRole('button', { name: '查看今年阅读报告', exact: true }).click();

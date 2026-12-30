@@ -53,7 +53,7 @@ function bookAuthor(book?: Book | null) {
   return book?.metadataAuthor || book?.author || '未知作者';
 }
 
-type BookPeriod = { seconds: number; chars: number; latest: number };
+type BookPeriod = { seconds: number; chars: number; charSeconds: number; latest: number };
 function period() {
   return { seconds: 0, chars: 0, notes: 0, books: new Map<string, BookPeriod>() };
 }
@@ -83,9 +83,10 @@ function summarize(sessions: ReadingSession[], annotations: Annotation[], bookma
     for (const p of [all, get(key.slice(0, 7)), get(key)]) {
       p.seconds += activeSeconds;
       p.chars += sessionChars;
-      const book = p.books.get(bookId) ?? { seconds: 0, chars: 0, latest: 0 };
+      const book = p.books.get(bookId) ?? { seconds: 0, chars: 0, charSeconds: 0, latest: 0 };
       book.seconds += activeSeconds;
       book.chars += sessionChars;
+      if (sessionChars > 0) book.charSeconds += activeSeconds;
       book.latest = Math.max(book.latest, endedAt || startedAt);
       p.books.set(bookId, book);
     }
@@ -93,7 +94,7 @@ function summarize(sessions: ReadingSession[], annotations: Annotation[], bookma
     if (!Number.isNaN(started.getTime())) {
       weekdaySeconds[(started.getDay() + 6) % 7] += activeSeconds;
       hours[started.getHours()] += activeSeconds;
-      if (activeSeconds >= minute && sessionChars > 0) {
+      if (sessionChars > 0) {
         speedSeconds += activeSeconds;
         speedChars += sessionChars;
       }
@@ -202,8 +203,8 @@ function formatCount(value: number) {
 }
 
 function bookSpeed(book: BookPeriod | undefined) {
-  if (!book || book.seconds < minute || book.chars <= 0) return null;
-  return Math.round(book.chars / book.seconds * 60);
+  if (!book || book.charSeconds <= 0 || book.chars <= 0) return null;
+  return Math.round(book.chars / book.charSeconds * 60);
 }
 
 function download(name: string, content: string, type: string) {
@@ -244,9 +245,10 @@ function buildYearReport(sessions: ReadingSession[], dates: Map<string, Period>,
     const monthIndex = Number(session.dayKey.slice(5, 7)) - 1;
     if (monthIndex >= 0 && monthIndex < 12) monthly[monthIndex] += session.activeSeconds;
     daySeconds.set(session.dayKey, (daySeconds.get(session.dayKey) ?? 0) + session.activeSeconds);
-    const book = books.get(session.bookId) ?? { seconds: 0, chars: 0, latest: 0 };
+    const book = books.get(session.bookId) ?? { seconds: 0, chars: 0, charSeconds: 0, latest: 0 };
     book.seconds += session.activeSeconds;
     book.chars += sessionChars;
+    if (sessionChars > 0) book.charSeconds += session.activeSeconds;
     book.latest = Math.max(book.latest, session.endedAt || session.startedAt);
     books.set(session.bookId, book);
     const started = new Date(session.startedAt);
@@ -494,7 +496,7 @@ function AnnualReport({ year, years, books, sessions, dates, goals, onYear, onCl
       <div className="rs-card"><span>阅读天数</span><strong>{report.days} 天</strong><small>最长连续 {report.longest} 天</small></div>
       <div className="rs-card"><span>累计阅读书籍</span><strong>{report.readBooks} 本</strong><small>按满 1 分钟计入</small></div>
       <div className="rs-card"><span>笔记数量</span><strong>{report.notes} 条</strong><small>划线、想法与书签</small></div>
-      <div className="rs-card"><span>阅读字数</span><strong>{formatCount(report.chars)} 字</strong><small>按阅读进度估算</small></div>
+      <div className="rs-card"><span>阅读字数</span><strong>{formatCount(report.chars)} 字</strong><small>按读完章节累计</small></div>
     </div>
     {!report.seconds && !report.notes && <p className="rs-empty">这一年还没有阅读记录。</p>}
     {goalItems.length > 0 && <section className="rs-panel report-goals"><div className="rs-row"><h2>阅读目标</h2><small>{year} 年</small></div>
@@ -848,11 +850,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
         </div>
         <div className="rs-card">
           <span>阅读字数</span><strong>{compactCount(summaryStats.all.chars)}</strong>
-          <small>按阅读进度估算</small>
+          <small>按读完章节累计</small>
         </div>
         <div className="rs-card">
           <span>阅读速度</span><strong>{summaryStats.speed == null ? '—' : `${summaryStats.speed}字/分`}</strong>
-          <small>满 1 分钟会话</small>
+          <small>已读字数÷阅读时长</small>
         </div>
         <div className="rs-card">
           <span>{summaryScope === 'day' ? '当日阅读' : '今日阅读'}</span><strong>{compactDuration(summaryScope === 'day' ? summaryStats.all.seconds : todaySeconds)}</strong>
@@ -1072,8 +1074,8 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
         <div className="rs-row"><h2>阅读节奏</h2></div>
         <div className="rs-note-list">
           <div><span>连续阅读</span><strong>{streak(days, today)} 天</strong><small>距离最长 {longest} 天</small></div>
-          <div><span>最快速度</span><strong>{speed == null ? '—' : `${speed} 字/分`}</strong><small>按有效会话加权</small></div>
-          <div><span>阅读字数</span><strong>{compactCount(all.chars)}</strong><small>按进度估算</small></div>
+          <div><span>最快速度</span><strong>{speed == null ? '—' : `${speed} 字/分`}</strong><small>已读字数÷阅读时长</small></div>
+          <div><span>阅读字数</span><strong>{compactCount(all.chars)}</strong><small>按读完章节累计</small></div>
         </div>
         <p className="rs-caption">统计只包含正文阅读时间；切换工具、锁屏或后台时暂停计时。</p>
       </section>
