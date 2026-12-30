@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Sync diagnostics, offline cache status and full-resync recovery.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -40,7 +40,7 @@ try {
   await context.setOffline(true);
   await page.getByRole('button', { name: '阅读设置', exact: true }).click();
   await page.getByRole('heading', { name: '阅读设置' }).waitFor();
-  await page.getByLabel('主题').selectOption('sepia');
+  await chooseCustomOption(page, '主题', '暖棕');
   await page.getByRole('button', { name: '返回我的', exact: true }).click();
   await page.getByRole('heading', { name: '我的' }).waitFor();
   await page.getByText(/待同步 [1-9]\d* 条/).waitFor({ timeout: 15000 });

@@ -96,7 +96,7 @@ async function collectDirty(): Promise<SyncChange[]> {
         title: b.title, author: b.author, format: b.format, size: b.size, sha256: b.sha256,
         blobId: b.blobId, addedAt: b.addedAt, updatedAt: b.updatedAt, lastOpenedAt: b.lastOpenedAt,
         totalChars: b.totalChars, status: b.status, cover: b.cover ?? '', collectionId: b.collectionId ?? null,
-        tags: b.tags ?? [],
+        tags: b.tags ?? [], readerTheme: b.readerTheme ?? 'inherit',
       },
     });
   }
@@ -223,6 +223,7 @@ async function applyRemote(changes: SyncChange[], dirty = false) {
           cover: typeof data.cover === 'string' && data.cover ? data.cover : cur?.cover,
           collectionId: (data.collectionId as string | null | undefined) ?? cur?.collectionId,
           tags: Array.isArray(data.tags) ? data.tags.map(String).filter(Boolean) : cur?.tags,
+          readerTheme: (data.readerTheme as Book['readerTheme']) ?? cur?.readerTheme,
           source: cur?.source ?? 'server',
           hlc: c.hlc,
           dirty,

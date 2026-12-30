@@ -619,9 +619,14 @@ export class Paginator extends HTMLElement {
                     this.#scrollToAnchor(selRange)
                 }
             })
-            doc.addEventListener('focusin', e => this.scrolled ? null :
+            doc.addEventListener('focusin', e => {
+                if (this.scrolled) return
+                // Clicking an in-book link focuses it. Do not scroll back to the
+                // link after the link handler has already navigated to its target.
+                if (e.target?.closest?.('a[href]')) return
                 // NOTE: `requestAnimationFrame` is needed in WebKit
-                requestAnimationFrame(() => this.#scrollToAnchor(e.target)))
+                requestAnimationFrame(() => this.#scrollToAnchor(e.target))
+            })
         })
 
         this.#mediaQueryListener = () => {

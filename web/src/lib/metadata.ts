@@ -65,11 +65,16 @@ export async function extractBookMetadata(file: File): Promise<ExtractedMeta> {
     const md = book.metadata ?? {};
     const title = formatLanguageMap(md.title as never).trim() || undefined;
     const authors = md.author as unknown;
-    const author = Array.isArray(authors) && authors.length ? contributorStr(authors as never) : undefined;
+    const authorText = authors ? contributorStr(authors as never).trim() : '';
+    const author = authorText || undefined;
     let cover: string | undefined;
-    if (typeof book.getCover === 'function') {
-      const blob = await book.getCover();
-      if (blob && blob.size) cover = await shrinkCover(blob);
+    try {
+      if (typeof book.getCover === 'function') {
+        const blob = await book.getCover();
+        if (blob && blob.size) cover = await shrinkCover(blob);
+      }
+    } catch (err) {
+      console.warn('封面读取失败', file.name, err);
     }
     return { title, author, cover };
   } catch (err) {

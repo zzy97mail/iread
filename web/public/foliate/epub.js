@@ -94,12 +94,17 @@ const childGetter = (doc, ns) => {
 
 const resolveURL = (url, relativeTo) => {
     try {
-        if (relativeTo.includes(':')) return new URL(url, relativeTo)
+        if (/^[a-z][a-z0-9+.-]*:/i.test(relativeTo)) return new URL(url, relativeTo)
         // the base needs to be a valid URL, so set a base URL and then remove it
         const root = 'https://invalid.invalid/'
         const obj = new URL(url, root + relativeTo)
         obj.search = ''
-        return decodeURI(obj.href.replace(root, ''))
+        const path = obj.href.replace(root, '')
+        // ZIP entries are matched by their real filenames. decodeURI leaves
+        // reserved escapes such as %3A (used by some Duokan/Sigil books) in
+        // place, so those sections and covers cannot be found; decode the full
+        // path instead.
+        try { return decodeURIComponent(path) } catch { return decodeURI(path) }
     } catch(e) {
         console.warn(e)
         return url

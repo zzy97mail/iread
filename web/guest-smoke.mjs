@@ -1,6 +1,6 @@
 // Guest mode smoke: use the local library without an account, then register and merge.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -29,6 +29,7 @@ try {
     const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
   });
   await page.getByRole('button', { name: '划线', exact: true }).click();
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
   await page.getByRole('heading', { name: '我的书架' }).waitFor();
   await page.getByRole('button', { name: '我的', exact: true }).click();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -24,11 +24,11 @@ try {
   await page.locator('input[type=file]').setInputFiles({ name: '计时.txt', mimeType: 'text/plain', buffer: Buffer.from('时光\n'.repeat(300)) });
   await click('阅读《计时》');
   await page.locator('.txt-reader').waitFor();
-  await page.getByRole('button', { name: '下一页' }).and(page.locator(':enabled')).waitFor();
+  await page.locator('.reader-loading').waitFor({ state: 'hidden' });
   await page.clock.runFor(150000); // 45 + 75 seconds; last 30 seconds idle
   await page.keyboard.press('PageDown');
   await page.clock.runFor(5000);
-  await click('阅读工具');
+  await revealReader(page);
   await page.clock.runFor(20000); // tool panel time must not count
   await click('返回书架');
   await page.clock.resume(); // Dexie liveQuery schedules its first query via a timer.

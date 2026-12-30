@@ -5,16 +5,16 @@
   --surface: #1b1b1b;
   --surface-soft: #282828;
   --surface-tint: #202020;
-  --text: #ececec;
-  --text-2: #b3b3b3;
-  --text-3: #858585;
-  --line: #313131;
-  --line-strong: #484848;
-  --accent: #ececec;
-  --accent-600: #ececec;
-  --accent-soft: #303030;
-  --danger: #ff6b6b;
-  --warning: #f5c451;
+  --text: #f5f5f7;
+  --text-2: #a1a1a6;
+  --text-3: #86868b;
+  --line: #2c2c2e;
+  --line-strong: #3a3a3c;
+  --accent: #2997ff;
+  --accent-600: #0a84ff;
+  --accent-soft: #132a43;
+  --danger: #ff453a;
+  --warning: #ffd60a;
   background: #121212;
   color: #ececec;
 }
@@ -23,32 +23,30 @@
   --surface: #0d0d0d;
   --surface-soft: #181818;
   --surface-tint: #111111;
-  --text: #f2f2f2;
-  --text-2: #a8a8a8;
-  --text-3: #767676;
-  --line: #242424;
-  --line-strong: #363636;
-  --accent: #f2f2f2;
-  --accent-600: #f2f2f2;
-  --accent-soft: #222222;
-  --danger: #ff7a7a;
-  --warning: #f5c451;
+  --text: #f5f5f7;
+  --text-2: #a1a1a6;
+  --text-3: #86868b;
+  --line: #2c2c2e;
+  --line-strong: #3a3a3c;
+  --accent: #2997ff;
+  --accent-600: #0a84ff;
+  --accent-soft: #0c1f33;
+  --danger: #ff453a;
+  --warning: #ffd60a;
   background: #000000;
   color: #f2f2f2;
 }
 
 :is(.app-shell.theme-night, .app-shell.theme-oled) .app-nav {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  border-bottom-color: var(--line);
+  background: #000;
+  border-bottom-color: #1d1d1f;
 }
-:is(.app-shell.theme-night, .app-shell.theme-oled) .brand-logo,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .primary,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .import-button,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .continue-action {
   background: var(--accent);
-  color: var(--bg);
+  color: #fff;
 }
-:is(.app-shell.theme-night, .app-shell.theme-oled) .secondary,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .folder-import,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .shelf-search,
 :is(.app-shell.theme-night, .app-shell.theme-oled) .shelf-collection,

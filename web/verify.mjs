@@ -21,7 +21,7 @@ try {
     await delay(200);
   }
   if (!up) throw Error('Server readiness timeout');
-  for (const suite of ['formats-smoke', 'clock-smoke', 'smoke', 'admin-smoke', 'v09-smoke', 'v10-smoke', 'guest-smoke', 'sync-smoke', 'data-smoke', 'library-smoke', 'mobi-smoke', 'mobile-smoke', 'pdf-smoke', 'security-smoke', 'content-smoke', 'reliability-smoke']) {
+  for (const suite of ['formats-smoke', 'clock-smoke', 'smoke', 'admin-smoke', 'v09-smoke', 'v10-smoke', 'guest-smoke', 'sync-smoke', 'data-smoke', 'library-smoke', 'mobi-smoke', 'mobile-smoke', 'pdf-smoke', 'security-smoke', 'content-smoke', 'reliability-smoke', 'reader-smoke']) {
     const test = spawnSync(process.execPath, [`web/${suite}.mjs`], { stdio: 'inherit', timeout: 90000, env: { ...process.env, IREAD_TEST_URL: url } });
     if (test.error) throw test.error;
     if (test.status !== 0) throw Error(`${suite} failed (${test.status})`);

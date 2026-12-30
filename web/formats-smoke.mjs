@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -25,7 +25,8 @@ try {
   await page.getByText('已导入 4 本书').waitFor();
   for (const file of files) {
     const [name, ext] = file.split('.');
-    const read = button(`阅读《${name}》`);
+    // These fixtures now import with their embedded metadata titles; format is stable.
+    const read = page.locator(`.book-card[data-format="${ext}"] .cover`);
     const visible = async index => {
       try {
         await page.waitForFunction(({ ext, index }) => {
@@ -48,10 +49,16 @@ try {
       }
     };
     await read.click(); await visible(0);
-    await button('下一页').click(); await visible(1);
+    await page.locator('.reader-loading').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(80);
+    await page.keyboard.press('PageDown'); await visible(1);
+    await revealReader(page);
     await button('返回书架').click();
     await read.click(); await visible(1);
-    await button('上一页').click(); await visible(0);
+    await page.locator('.reader-loading').waitFor({ state: 'hidden' });
+    await page.waitForTimeout(80);
+    await page.keyboard.press('PageUp'); await visible(0);
+    await revealReader(page);
     await button('返回书架').click();
     console.log('PASS: import, render, forward, resume, back:', file);
   }

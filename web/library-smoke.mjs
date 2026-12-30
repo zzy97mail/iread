@@ -28,19 +28,21 @@ try {
   await page.getByText('已导入 2 本书', { exact: true }).waitFor();
   await page.getByText('已导入 2 本书', { exact: true }).waitFor({ state: 'hidden' });
 
-  // Edit tags and filter by tag.
-  await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().getByRole('button', { name: '编辑', exact: true }).click();
+  // Desktop opens per-book actions with a right click.
+  await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().click({ button: 'right' });
+  const bookSheet = page.getByRole('dialog', { name: '书籍操作' });
+  await bookSheet.getByRole('button', { name: /编辑书籍信息/ }).click();
   const dialog = page.getByRole('dialog', { name: '编辑书籍信息' });
   await dialog.waitFor();
   await page.getByLabel('编辑标签').fill('文学，测试');
   await dialog.getByRole('button', { name: '保存' }).click();
   await page.getByText('书籍信息已更新').waitFor();
   await page.getByText('书籍信息已更新').waitFor({ state: 'hidden' });
-  const tagSelect = page.getByLabel('按标签筛选');
-  await tagSelect.waitFor();
-  await tagSelect.selectOption({ label: '文学' });
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('group', { name: '标签筛选' }).getByRole('button', { name: '文学', exact: true }).click();
   assert.equal(await page.locator('.book-card').count(), 1, 'tag filter narrows the shelf');
-  await tagSelect.selectOption('all');
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('group', { name: '标签筛选' }).getByRole('button', { name: '全部标签', exact: true }).click();
 
   // Drag and drop a book onto the shelf.
   const dataTransfer = await page.evaluateHandle((body) => {
@@ -62,7 +64,8 @@ try {
     return (await res.json()).blobs.length;
   });
   assert.equal(await blobCount(), 3, 'three books uploaded');
-  await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().getByRole('button', { name: '编辑', exact: true }).click();
+  await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().click({ button: 'right' });
+  await bookSheet.getByRole('button', { name: /编辑书籍信息/ }).click();
   await dialog.waitFor();
   const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/api/blobs/') && r.ok());
   await dialog.getByRole('button', { name: '彻底删除' }).click();
@@ -71,6 +74,21 @@ try {
   await page.getByText('已彻底删除', { exact: true }).waitFor();
   await page.waitForFunction(() => !document.body.innerText.includes('标签测试一'));
   assert.equal(await blobCount(), 2, 'cloud blob deleted with the book');
+  assert.equal(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).userSelect), 'none', 'app chrome disables native text selection');
+  assert.ok(await page.evaluate(() => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    document.querySelector('.app-shell')?.dispatchEvent(event);
+    return event.defaultPrevented;
+  }), 'native browser context menu is suppressed');
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('group', { name: '书架布局' }).getByRole('button', { name: '四列', exact: true }).click();
+  assert.equal(await page.locator('.book-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 4, 'four-column desktop shelf layout');
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('group', { name: '排序方式' }).getByRole('button', { name: '作者', exact: true }).click();
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('group', { name: '排序方向' }).getByRole('button', { name: '升序', exact: true }).click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('iread.shelfSort')), 'author');
+  assert.equal(await page.evaluate(() => localStorage.getItem('iread.shelfSortDir')), 'asc');
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: tags, drag-drop import and permanent book deletion');
 } finally {

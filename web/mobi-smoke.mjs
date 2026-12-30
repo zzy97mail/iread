@@ -1,7 +1,7 @@
 // MOBI / AZW3 sample smoke: import, open and render first chapter, then return to shelf.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -21,15 +21,16 @@ try {
   await page.locator('input[type=file]').setInputFiles(files);
   await page.getByText('已导入 2 本书', { exact: true }).waitFor();
   await page.getByText('已导入 2 本书', { exact: true }).waitFor({ state: 'hidden' });
-  for (const title of ['sample-mobi', 'sample-azw3']) {
-    await page.getByRole('button', { name: `阅读《${title}》`, exact: true }).click();
+  for (const format of ['mobi', 'azw3']) {
+    await page.locator(`.book-card[data-format="${format}"] .cover`).click();
     await page.locator('foliate-view').waitFor();
     await page.waitForFunction(() => {
       const view = document.querySelector('foliate-view');
       const contents = view?.renderer?.getContents?.() ?? [];
       return contents.some(({ doc }) => doc?.body?.textContent?.includes('沿溪过石桥'));
     }, undefined, { timeout: 15000 });
-    assert.ok((await page.locator('.reader-progress').innerText()).length > 0);
+    assert.ok((await page.locator('.reader-progress').textContent() || '').length > 0);
+    await revealReader(page);
     await page.getByRole('button', { name: '返回书架' }).click();
     await page.getByRole('heading', { name: '我的书架' }).waitFor();
   }

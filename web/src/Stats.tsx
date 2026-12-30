@@ -5,6 +5,7 @@ import { dayKey, formatDuration } from './lib/util';
 import type { Annotation, Book, ReadingSession } from './types';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
 import { Icon } from './Icon';
+import { CustomSelect } from './CustomSelect';
 import { downloadBlob } from './lib/shareCard';
 import './stats.css';
 
@@ -307,9 +308,8 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
     <div className="page-heading">
       <div><h1>{year} 年度阅读报告</h1><p className="muted">这一年的阅读时间、习惯与书单</p></div>
       <div className="report-actions">
-        <select aria-label="报告年份" value={year} onChange={event => onYear(Number(event.target.value))}>
-          {years.map(item => <option key={item} value={item}>{item} 年</option>)}
-        </select>
+        <CustomSelect label="报告年份" value={String(year)} options={years.map(item => ({ value: String(item), label: `${item} 年` }))}
+          onChange={value => onYear(Number(value))} />
         <button type="button" onClick={saveImage}>保存图片</button>
         <button type="button" onClick={exportMarkdown}>导出 Markdown</button>
       </div>

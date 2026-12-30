@@ -4,7 +4,7 @@
   "description": "本地优先、多端同步、为长文深度阅读与墨水屏而生的阅读软件",
   "start_url": "./",
   "scope": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "background_color": "#f7f4ee",
   "theme_color": "#f7f4ee",
   "orientation": "any",

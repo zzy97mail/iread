@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -37,12 +37,13 @@ try {
     await first.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });
   }
   const textBook = page => page.locator('.book-card').filter({ hasText: '续读测试' }).locator('.cover');
-  const progress = page => page.locator('.reader-progress').innerText();
+  const progress = page => page.locator('.reader-progress').textContent();
   await textBook(first).click();
   await first.locator('.txt-reader').waitFor();
   const search = async query => {
-    await first.getByRole('button', { name: '阅读工具' }).click();
-    await first.getByLabel('书内搜索').fill(query);
+    await revealReader(first);
+    await first.getByRole('button', { name: '书内搜索', exact: true }).click();
+    await first.getByRole('searchbox', { name: '书内搜索' }).fill(query);
     await first.getByRole('button', { name: '查找', exact: true }).click();
     await first.getByText('找到 1 处', { exact: true }).waitFor();
     await first.locator('.search-hit').click();
@@ -67,18 +68,22 @@ try {
   await first.waitForFunction(() => document.querySelector('.reader-progress')?.textContent === '0%');
   await first.keyboard.press('ArrowRight');
   await first.waitForFunction(expected => document.querySelector('.reader-progress')?.textContent === expected, saved);
-  await first.getByRole('button', { name: '阅读工具' }).click();
-  await first.getByRole('button', { name: '添加书签' }).click();
-  await first.getByText('书签 · 1').waitFor();
-  await first.getByRole('button', { name: /删除书签/ }).click();
-  await first.getByText('书签 · 0').waitFor();
-  await first.getByRole('button', { name: '添加书签' }).click();
-  await first.getByText('书签 · 1').waitFor();
+  await revealReader(first);
+  const firstMenu = first.getByRole('dialog', { name: '笔记' });
+  await first.getByRole('tab', { name: '笔记', exact: true }).click();
+  await firstMenu.getByRole('button', { name: '添加当前书签', exact: true }).click();
+  await firstMenu.getByText('书签 · 1').waitFor();
+  await firstMenu.getByRole('button', { name: /删除书签/ }).click();
+  await firstMenu.getByText('书签 · 0').waitFor();
+  await firstMenu.getByRole('button', { name: '添加当前书签', exact: true }).click();
+  await firstMenu.getByText('书签 · 1').waitFor();
   await first.getByRole('button', { name: '返回书架' }).click();
   await textBook(first).click();
+  await first.locator('.txt-reader').waitFor();
   await first.waitForFunction(expected => document.querySelector('.reader-progress')?.textContent === expected, saved);
+  await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
-  const epubBook = first.locator('.book-card').filter({ hasText: 'smoke-reader' }).locator('.cover');
+  const epubBook = first.locator('.book-card').filter({ hasText: 'iRead smoke fixture' }).locator('.cover');
   const chapter = async text => {
     for (let i = 0; i < 60; i++) {
       for (const frame of first.frames().filter(frame => frame !== first.mainFrame())) {
@@ -112,32 +117,36 @@ try {
   await first.keyboard.press('ArrowLeft');
   assert.equal(await first.locator('textarea').evaluate(el => el.selectionStart), 5);
   await first.getByRole('button', { name: '保存笔记', exact: true }).click();
-  await first.getByText('灯光笔记测试', { exact: true }).waitFor();
-  await first.getByRole('button', { name: '阅读工具' }).click();
-  await first.getByRole('button', { name: '下一页' }).click();
+  await first.locator('.reader-menu').waitFor({ state: 'hidden' });
+  await first.keyboard.press('PageDown');
   await chapter('Smoke test chapter two');
-  await first.getByRole('button', { name: '目录', exact: true }).click();
+  await revealReader(first);
+  await first.getByRole('tab', { name: '目录', exact: true }).click();
   await first.getByRole('button', { name: 'One', exact: true }).click();
   await chapter('Smoke test chapter one');
   await overlayCount(1);
-  await first.getByRole('button', { name: '目录', exact: true }).click();
+  await revealReader(first);
+  await first.getByRole('tab', { name: '目录', exact: true }).click();
   await first.getByRole('button', { name: 'Two', exact: true }).click();
   await chapter('Smoke test chapter two');
+  await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
   await epubBook.click();
   await chapter('Smoke test chapter two');
   await search('STUDY lamp');
   await chapter('Smoke test chapter one');
-  await first.getByRole('button', { name: '下一页' }).click();
+  await first.keyboard.press('PageDown');
   await chapter('Smoke test chapter two');
-  await first.getByRole('button', { name: '阅读工具' }).click();
-  await first.getByText('灯光笔记测试', { exact: true }).waitFor();
+  await revealReader(first);
+  await first.getByRole('tab', { name: '笔记', exact: true }).click();
+  await first.locator('.reader-menu').getByText('灯光笔记测试', { exact: true }).waitFor();
   await first.getByRole('button', { name: 'The study lamp is on.', exact: true }).click();
   await chapter('Smoke test chapter one');
   await overlayCount(1);
-  await first.getByRole('button', { name: '阅读工具' }).click();
+  await revealReader(first);
+  await first.getByRole('tab', { name: '笔记', exact: true }).click();
   await first.getByRole('button', { name: '删除标注：The study lamp is on.' }).click();
-  await first.getByText('标注 · 0').waitFor();
+  await first.locator('.reader-menu').getByText('标注 · 0').waitFor();
   await overlayCount(0);
   await first.getByRole('button', { name: '返回书架' }).click();
   await first.getByRole('button', { name: '阅读统计' }).click();
@@ -155,7 +164,7 @@ try {
   await checkWidth(first);
   await first.getByRole('button', { name: '我的', exact: true }).click();
   await first.getByRole('button', { name: '阅读设置' }).click();
-  await first.locator('.setting-select select').first().selectOption('eink');
+  await chooseCustomOption(first, '主题', '墨水屏');
   await first.locator('.app-shell.theme-eink').waitFor();
   await checkWidth(first);
   await first.getByRole('button', { name: '我的书架' }).click();
@@ -163,12 +172,16 @@ try {
   await chapter('Smoke test chapter one');
   await checkWidth(first);
   assert.equal(await first.evaluate(() => document.querySelector('foliate-view').renderer.hasAttribute('animated')), false);
+  await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
   await textBook(first).click();
   await first.locator('.txt-reader').waitFor();
-  await first.getByRole('button', { name: '下一页' }).click();
+  await first.locator('.reader-loading').waitFor({ state: 'hidden' });
+  await first.waitForTimeout(80);
+  await first.keyboard.press('PageDown');
   await first.waitForFunction(old => parseInt(document.querySelector('.reader-progress')?.textContent) > parseInt(old), saved);
   saved = await progress(first);
+  await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
   await first.setViewportSize({ width: 1100, height: 800 });
   const autoPush = first.waitForResponse(r => r.url().endsWith('/api/sync/push') && r.ok());
@@ -192,13 +205,16 @@ try {
   await textBook(second).click();
   await second.locator('.txt-reader').waitFor();
   await second.waitForFunction(expected => document.querySelector('.reader-progress')?.textContent === expected, saved);
-  await second.getByRole('button', { name: '阅读工具' }).click();
-  await second.getByText('书签 · 1').waitFor();
+  await revealReader(second);
+  await second.getByRole('tab', { name: '笔记', exact: true }).click();
+  const secondMenu = second.locator('.reader-menu');
+  await secondMenu.getByText('书签 · 1').waitFor();
   await second.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 1);
-  await second.getByRole('button', { name: '河流[末页].', exact: true }).click();
+  await secondMenu.getByRole('button', { name: '河流[末页].', exact: true }).click();
   await second.waitForFunction(() => document.querySelector('.reader-progress').textContent === '100%');
-  await second.getByRole('button', { name: '阅读工具' }).click();
-  await second.getByRole('button', { name: /删除标注/ }).click();
+  await revealReader(second);
+  await second.getByRole('tab', { name: '笔记', exact: true }).click();
+  await secondMenu.getByRole('button', { name: /删除标注/ }).click();
   await second.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 0);
   await second.getByRole('button', { name: '返回书架' }).click();
 
@@ -222,6 +238,7 @@ try {
   assert.equal(await second.locator('.book-card').filter({ hasText: '上传重试' }).count(), 0);
   await retryBook.click();
   await first.locator('.txt-reader').filter({ hasText: '中文' }).waitFor();
+  await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
   await first.unroute(upload);
   const retryResponse = first.waitForResponse(r => upload(new URL(r.url())) && r.ok());

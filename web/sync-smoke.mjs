@@ -1,6 +1,6 @@
 // Two-device conflict smoke: offline edits on two devices must surface a recoverable conflict.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -35,10 +35,10 @@ try {
   // Second device saves first (lower HLC), first device saves later (higher HLC).
   await second.getByRole('button', { name: '我的', exact: true }).click();
   await second.getByRole('button', { name: '阅读设置' }).click();
-  await second.getByLabel('主题').selectOption('sepia');
+  await chooseCustomOption(second, '主题', '暖棕');
   await first.getByRole('button', { name: '我的', exact: true }).click();
   await first.getByRole('button', { name: '阅读设置' }).click();
-  await first.getByLabel('主题').selectOption('night');
+  await chooseCustomOption(first, '主题', '夜间');
   await first.waitForTimeout(300);
 
   const firstPush = first.waitForResponse(r => r.url().endsWith('/api/sync/push') && r.request().method() === 'POST' && r.ok());
@@ -59,8 +59,8 @@ try {
   await second.getByRole('button', { name: '阅读设置' }).click();
   await second.getByRole('heading', { name: '阅读设置' }).waitFor();
   // The keep-local write reaches the UI when the follow-up sync finishes and reloads settings.
-  await second.waitForFunction(() => document.querySelector('select[aria-label="主题"]')?.value === 'sepia', null, { timeout: 10000 });
-  assert.equal(await second.getByLabel('主题').inputValue(), 'sepia', 'local setting is kept after recovery');
+  await second.waitForFunction(() => document.querySelector('button[aria-label="主题"]')?.textContent?.includes('暖棕'), null, { timeout: 10000 });
+  assert.match(await second.getByRole('button', { name: '主题', exact: true }).innerText(), /暖棕/, 'local setting is kept after recovery');
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: sync conflict visible and keep-local recovery');
 } finally {

@@ -4,6 +4,7 @@ import type { UserInfo } from './types';
 import * as api from './lib/api';
 import { formatBytes, formatDate } from './lib/util';
 import { confirmDialog, promptDialog } from './Dialog';
+import { CustomSelect } from './CustomSelect';
 import './admin.css';
 
 const GB = 1024 ** 3;
@@ -179,9 +180,9 @@ function AccountDialog({ account, self, defaultQuota, close, saved }: DialogProp
         <label>配额（GB）<input type="number" min={1} max={Math.floor(Number.MAX_SAFE_INTEGER / GB)} step={1} required
           value={quota} onChange={e => setQuota(e.target.value)} /></label>
         {account && Number(quota) * GB < account.usedBytes && <small className="error-text">已用空间超出新配额，将无法继续上传。</small>}
-        {!self && <label>角色<select value={role ? 'admin' : 'reader'} onChange={e => setRole(e.target.value === 'admin')}>
-          <option value="reader">读者</option><option value="admin">管理员</option>
-        </select></label>}
+        {!self && <label>角色<CustomSelect label="角色" value={role ? 'admin' : 'reader'} options={[
+          { value: 'reader', label: '读者' }, { value: 'admin', label: '管理员' },
+        ]} onChange={value => setRole(value === 'admin')} /></label>}
         {error && <div role="alert" className="error-text">{error}</div>}
         <div className="admin-actions">
           <button className="primary" type="submit">{busy ? '处理中…' : account ? '保存修改' : '创建用户'}</button>

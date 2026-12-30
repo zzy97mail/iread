@@ -7,6 +7,7 @@ import { dayKey } from './lib/util';
 import { confirmDialog } from './Dialog';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
 import { Icon } from './Icon';
+import { CustomSelect } from './CustomSelect';
 import { shareCard } from './lib/shareCard';
 import './notes.css';
 
@@ -258,10 +259,9 @@ export function Notes({ books, theme, onOpen }: {
     </div>
     <div className="notes-toolbar">
       <input className="search" aria-label="搜索笔记内容" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索笔记、划线或章节…" />
-      <select aria-label="按书籍筛选" value={bookId} onChange={e => setBookId(e.target.value)}>
-        <option value="all">全部书籍</option>
-        {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
-      </select>
+      <CustomSelect label="按书籍筛选" value={bookId} options={[
+        { value: 'all', label: '全部书籍' }, ...books.map(book => ({ value: book.id, label: book.title })),
+      ]} onChange={setBookId} />
       <div className="filter-tabs">{(['all', 'mark', 'note', 'bookmark'] as NoteKind[]).map(k =>
         <button key={k} className={kind === k ? 'active' : ''} aria-pressed={kind === k} onClick={() => setKind(k)}>
           {{ all: '全部', mark: '划线', note: '笔记', bookmark: '书签' }[k]}

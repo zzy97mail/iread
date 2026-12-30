@@ -4,6 +4,8 @@ import type { BookFormat, BookStatus } from '../types';
 import { countChineseChars, decodeText, nextHlc, randomId, sha256Hex, SUPPORTED_FORMATS } from './util';
 import { extractBookMetadata } from './metadata';
 
+const BOOK_METADATA_REVISION = 2;
+
 export interface FileRow {
   id: string; // bookId
   blob: Blob;
@@ -75,6 +77,7 @@ export async function mergeGuestIntoAccount(accountId: number): Promise<{ books:
 
     const accountCollections = await target.collections.toArray();
     const collectionMap = new Map<string, string>();
+    const copiedCollections: Collection[] = [];
     for (const c of guestCollections) {
       if (c.deleted) continue;
       const existing = accountCollections.find(x => !x.deleted && x.name === c.name);
@@ -84,7 +87,16 @@ export async function mergeGuestIntoAccount(accountId: number): Promise<{ books:
       const next = { ...c, id, dirty: true, hlc: nextHlc(), updatedAt: Date.now() };
       await target.collections.put(next);
       accountCollections.push(next);
+      copiedCollections.push(next);
       collectionMap.set(c.id, id);
+    }
+    for (const collection of copiedCollections) {
+      if (!collection.parentId) continue;
+      const parentId = collectionMap.get(collection.parentId);
+      if (parentId !== collection.parentId) {
+        await target.collections.update(collection.id, { parentId });
+        collection.parentId = parentId;
+      }
     }
 
     const accountBooks = await target.books.toArray();
@@ -176,14 +188,20 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
   fontSize: 19,
   lineHeight: 1.7,
+  paragraphSpacing: 0.8,
+  footnoteAction: 'jump',
+  bookInfoSource: 'metadata',
   fontFamily: 'serif',
   justify: true,
   hyphenate: false,
   indent: false,
   fontBold: false,
+  fontWeight: 400,
   flow: 'paginated',
   gap: 6,
   margin: 28,
+  marginTop: 20,
+  marginBottom: 32,
   maxColumnCount: 1,
   eink: false,
   einkRefreshEvery: 6,
@@ -191,18 +209,67 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   pageTurnAnimation: false,
   tapToTurn: true,
   immersive: false,
+  fullscreenMode: 'auto',
+  brightness: 100,
+  ttsRate: 1,
   uiFont: 'default',
+  pageHeader: { show: true, left: 'chapter', center: 'none', right: 'battery' },
+  pageFooter: { show: true, left: 'time', center: 'none', right: 'none' },
 };
 
 export const SETTINGS_META_KEY = 'reader-settings';
 
-export async function getSettings(): Promise<ReaderSettings> {
-  const row = await db.meta.get(SETTINGS_META_KEY);
-  if (!row) return { ...DEFAULT_SETTINGS };
+export interface LocalSettingsCache {
+  settings: ReaderSettings;
+  savedAt: number;
+  pending?: boolean;
+}
+
+function normalizeSettings(parsed: Partial<ReaderSettings>): ReaderSettings {
+  return {
+    ...DEFAULT_SETTINGS, ...parsed,
+    pageHeader: { ...DEFAULT_SETTINGS.pageHeader, ...(parsed.pageHeader ?? {}) },
+    pageFooter: { ...DEFAULT_SETTINGS.pageFooter, ...(parsed.pageFooter ?? {}) },
+  };
+}
+
+function localSettingsKey(): string {
+  return `iread.readerSettings.${db?.name ?? 'none'}`;
+}
+
+/** Mirror reader preferences in localStorage for immediate, reload-safe persistence. */
+export function cacheLocalSettings(settings: ReaderSettings, pending = false): void {
   try {
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(row.value) as Partial<ReaderSettings>) };
+    localStorage.setItem(localSettingsKey(), JSON.stringify({ settings, savedAt: Date.now(), pending }));
+  } catch { /* localStorage may be unavailable or full */ }
+}
+
+export function readLocalSettings(): LocalSettingsCache | null {
+  try {
+    const raw = localStorage.getItem(localSettingsKey());
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalSettingsCache;
+    if (!parsed?.settings || typeof parsed.settings !== 'object') return null;
+    return parsed;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return null;
+  }
+}
+
+export async function getSettings(): Promise<ReaderSettings> {
+  const cached = readLocalSettings();
+  // A pending mirror contains the user's latest input even if IndexedDB or
+  // the network has not finished persisting/syncing it yet.
+  if (cached?.pending) return normalizeSettings(cached.settings);
+  const row = await db.meta.get(SETTINGS_META_KEY);
+  if (!row) return cached ? normalizeSettings(cached.settings) : { ...DEFAULT_SETTINGS };
+  try {
+    const parsed = JSON.parse(row.value) as Partial<ReaderSettings>;
+    const merged = normalizeSettings(parsed);
+    cacheLocalSettings(merged);
+    return merged;
+  } catch {
+    return cached ? normalizeSettings(cached.settings) : { ...DEFAULT_SETTINGS };
   }
 }
 
@@ -235,12 +302,14 @@ export async function importBook(
   }
   const now = Date.now();
   const id = randomId('b');
-  // Best-effort cover from the file itself. Title/author stay the filename so
-  // the shelf can be predicted right after import; the edit dialog can pull
-  // embedded metadata on demand. TXT/PDF return nothing.
-  let extracted: { cover?: string; author?: string } = {};
+  // Prefer the embedded metadata title/author/cover at import time. Keep the
+  // filename as a fallback for formats such as TXT/PDF that carry no metadata.
+  let extracted: { title?: string; author?: string; cover?: string } = {};
   try { extracted = await extractBookMetadata(file); } catch { extracted = {}; }
-  const title = opts.title || file.name.replace(/\.[^.]+$/, '');
+  const fileName = file.name.replace(/\.[^.]+$/, '');
+  const metadataTitle = opts.title || extracted.title || fileName;
+  const metadataAuthor = opts.author || extracted.author || '未知作者';
+  const title = metadataTitle;
   const cover = opts.cover === undefined ? extracted.cover : opts.cover;
   let totalChars: number | undefined;
   if (ext === 'txt') {
@@ -249,7 +318,11 @@ export async function importBook(
   const book: Book = {
     id,
     title,
-    author: opts.author || extracted.author || '未知作者',
+    author: metadataAuthor,
+    fileName,
+    metadataTitle,
+    metadataAuthor,
+    metadataRevision: BOOK_METADATA_REVISION,
     format: ext as BookFormat,
     size: file.size,
     sha256,
@@ -269,6 +342,45 @@ export async function importBook(
   return book;
 }
 
+/** Fill metadata/file-name fields for books imported before the display-source setting existed. */
+export async function backfillBookInfo(): Promise<boolean> {
+  const infoFormats = ['epub', 'fb2', 'fbz', 'cbz', 'mobi', 'azw3'];
+  const books = await db.books.filter(b => !b.deleted).toArray();
+  let changed = false;
+  for (const book of books) {
+    const file = await db.files.get(book.id);
+    const fileName = book.fileName || (file ? file.name.replace(/\.[^.]+$/, '') : book.title);
+    let metadataTitle = book.metadataTitle;
+    let metadataAuthor = book.metadataAuthor;
+    let cover = book.cover;
+    let metadataRevision = book.metadataRevision;
+    if (file && infoFormats.includes(book.format) && metadataRevision !== BOOK_METADATA_REVISION) {
+      try {
+        const meta = await extractBookMetadata(new File([file.blob], file.name));
+        if (!metadataTitle || metadataTitle === fileName) metadataTitle = meta.title || metadataTitle || book.title;
+        if (!metadataAuthor || metadataAuthor === '未知作者') metadataAuthor = meta.author || metadataAuthor;
+        if (!cover && meta.cover) cover = meta.cover;
+        metadataRevision = BOOK_METADATA_REVISION;
+      } catch { /* keep an older revision so a transient failure can retry later */ }
+    }
+    if (metadataTitle === undefined) metadataTitle = book.title;
+    if (metadataAuthor === undefined) metadataAuthor = book.author;
+    if (metadataRevision === undefined) metadataRevision = BOOK_METADATA_REVISION;
+    const patch: Partial<Book> = {};
+    if (fileName !== book.fileName) patch.fileName = fileName;
+    if (metadataTitle !== book.metadataTitle) patch.metadataTitle = metadataTitle;
+    if (metadataAuthor !== book.metadataAuthor) patch.metadataAuthor = metadataAuthor;
+    if (metadataRevision !== book.metadataRevision) patch.metadataRevision = metadataRevision;
+    if (cover !== book.cover) patch.cover = cover;
+    if (book.title === fileName && metadataTitle !== book.title) patch.title = metadataTitle;
+    if (Object.keys(patch).length) {
+      await db.books.update(book.id, { ...patch, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export async function deleteBook(id: string) {
   const book = await db.books.get(id);
   if (!book) return;
@@ -277,10 +389,9 @@ export async function deleteBook(id: string) {
 }
 
 /** Permanently remove a book and its local notes, bookmarks, history and file. Tombstones keep other devices in sync. */
-export async function purgeBook(id: string) {
-  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
+export async function deleteBookRecords(id: string) {
+  await db.transaction('rw', [db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
     const now = Date.now();
-    if (await db.books.get(id)) await db.books.update(id, { deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
     const progress = await db.progress.get(id);
     if (progress) await db.progress.put({ ...progress, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
     for (const a of await db.annotations.where('bookId').equals(id).toArray()) {
@@ -291,6 +402,26 @@ export async function purgeBook(id: string) {
     }
     for (const s of await db.sessions.where('bookId').equals(id).toArray()) {
       await db.sessions.put({ ...s, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    }
+  });
+}
+
+export async function purgeBook(id: string, keepRecords = false) {
+  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
+    const now = Date.now();
+    if (await db.books.get(id)) await db.books.update(id, { deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    if (!keepRecords) {
+      const progress = await db.progress.get(id);
+      if (progress) await db.progress.put({ ...progress, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+      for (const a of await db.annotations.where('bookId').equals(id).toArray()) {
+        await db.annotations.put({ ...a, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+      }
+      for (const b of await db.bookmarks.where('bookId').equals(id).toArray()) {
+        await db.bookmarks.put({ ...b, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+      }
+      for (const s of await db.sessions.where('bookId').equals(id).toArray()) {
+        await db.sessions.put({ ...s, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+      }
     }
     await db.files.delete(id);
   });
@@ -399,11 +530,12 @@ export async function listCollections(): Promise<Collection[]> {
   return db.collections.filter(c => !c.deleted).toArray();
 }
 
-export async function addCollection(name: string): Promise<Collection> {
+export async function addCollection(name: string, parentId?: string): Promise<Collection> {
   const now = Date.now();
   const col: Collection = {
     id: randomId('c'),
     name,
+    ...(parentId ? { parentId } : {}),
     createdAt: now,
     updatedAt: now,
     dirty: true,
@@ -419,8 +551,19 @@ export async function renameCollection(id: string, name: string) {
 
 export async function deleteCollection(id: string) {
   await db.transaction('rw', [db.collections, db.books], async () => {
-    await db.collections.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
-    const books = await db.books.filter(b => b.collectionId === id).toArray();
+    const all = await db.collections.filter(c => !c.deleted).toArray();
+    const ids = new Set([id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const c of all) {
+        if (c.parentId && ids.has(c.parentId) && !ids.has(c.id)) { ids.add(c.id); grew = true; }
+      }
+    }
+    for (const categoryId of ids) {
+      await db.collections.update(categoryId, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+    }
+    const books = await db.books.filter(b => !!b.collectionId && ids.has(b.collectionId)).toArray();
     for (const b of books) {
       await db.books.update(b.id, { collectionId: undefined, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
     }

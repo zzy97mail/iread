@@ -3,7 +3,7 @@
 // PDF search, bookmarks and annotation jump from the notes page.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -34,7 +34,8 @@ try {
   await page.locator('.book-card .cover').click();
   await page.locator('foliate-view').waitFor();
   await waitPdf();
-  assert.equal((await page.locator('.reader-title span').innerText()).trim(), '第 1 页', 'PDF title shows page number');
+  await page.locator('.reader-page-header').waitFor();
+  assert.match(await page.locator('.reader-page-header').innerText(), /第 1 页/, 'PDF header shows page number');
 
   // Select the text layer and create an underline/note mark.
   await page.evaluate(() => {
@@ -57,21 +58,23 @@ try {
   assert.ok(firstMarkCount > 0, 'PDF mark overlay exists');
 
   // Search in the text layer and jump to a result.
-  await page.getByRole('button', { name: '阅读工具', exact: true }).click();
-  await page.getByLabel('书内搜索').fill('River');
+  await revealReader(page);
+  await page.getByRole('button', { name: '书内搜索', exact: true }).click();
+  await page.getByRole('searchbox', { name: '书内搜索' }).fill('River');
   await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.locator('.search-hit').first().waitFor({ timeout: 60000 });
   assert.match(await page.locator('.book-search small').innerText(), /找到 \d+ 处/);
   await page.locator('.search-hit').first().click();
   await page.waitForTimeout(300);
-  assert.equal(await page.getByLabel('书内搜索').count(), 0, 'tools panel closes after search jump');
+  assert.equal(await page.getByRole('searchbox', { name: '书内搜索' }).count(), 0, 'tools panel closes after search jump');
 
   // Bookmark follows the PDF page.
-  await page.getByRole('button', { name: '阅读工具', exact: true }).click();
-  await page.getByRole('button', { name: '添加书签', exact: true }).click();
-  await page.getByText('书签 · 1', { exact: true }).waitFor();
+  await revealReader(page);
+  await page.getByRole('button', { name: '添加当前书签', exact: true }).click();
+  await page.getByRole('button', { name: '移除当前书签', exact: true }).waitFor();
 
   // Reopen the book and confirm persisted marks are rendered without a new click.
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
   await page.getByRole('heading', { name: '我的书架' }).waitFor();
   await page.locator('.book-card .cover').click();
@@ -80,6 +83,7 @@ try {
   await hasMarks();
 
   // Notes page can jump back to the PDF mark.
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
   await page.getByRole('button', { name: '我的笔记', exact: true }).click();
   await page.getByRole('heading', { name: '我的笔记' }).waitFor();
@@ -89,7 +93,7 @@ try {
   await page.locator('foliate-view').waitFor();
   await waitPdf();
   await hasMarks();
-  assert.equal((await page.locator('.reader-title span').innerText()).trim(), '第 1 页', 'notes jump reopens PDF page');
+  assert.match(await page.locator('.reader-page-header').innerText(), /第 1 页/, 'notes jump reopens PDF page');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: PDF page progress, marks, search, bookmark and notes jump');

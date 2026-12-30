@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -44,19 +44,19 @@ try {
   const fontName = basename(fontPath, extname(fontPath));
   await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
   await page.getByText(`已导入字体 ${fontName}`).waitFor();
-  await page.getByLabel('界面字体').selectOption({ label: fontName });
+  await chooseCustomOption(page, '界面字体', fontName);
   await page.waitForFunction(() => /iRead-/.test(getComputedStyle(document.querySelector('.app-shell')).fontFamily));
   await page.waitForTimeout(400);
   assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font applied to shell');
 
   // 2) e-ink refresh interval setting persists.
-  await page.getByLabel('墨水屏刷新间隔').selectOption({ label: '每 4 页' });
+  await chooseCustomOption(page, '墨水屏刷新间隔', '每 4 页');
   await page.waitForTimeout(300);
   await page.reload();
   await page.getByRole('heading', { name: '我的书架' }).waitFor();
   await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
-  assert.equal(await page.getByLabel('墨水屏刷新间隔').inputValue(), '4', 'e-ink refresh interval persists');
+  assert.match(await page.getByRole('button', { name: '墨水屏刷新间隔', exact: true }).innerText(), /每 4 页/, 'e-ink refresh interval persists');
   assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font survives reload');
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
 
@@ -83,10 +83,12 @@ try {
   await page.getByRole('button', { name: '划线', exact: true }).click();
   await page.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 1);
   // reload keeps colors
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
   await page.locator('.book-card').first().locator('.cover').click();
   await page.locator('.txt-reader').waitFor();
   await page.waitForFunction(() => CSS.highlights.get('iread-line-rose')?.size === 1 && CSS.highlights.get('iread-lines')?.size === 1);
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
 
   // 4) notes page: colors exposed, "查看原文" opens the reader at the annotation.
@@ -108,6 +110,7 @@ try {
     return range ? range.toString() : '';
   });
   assert.ok(revealed.includes('河流流向远方'), `revealed text is the annotated passage, got: ${revealed}`);
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
 
   // 5) the same "查看原文" jump for a streamed EPUB mark: annotate chapter one, move away, reopen.
@@ -116,7 +119,7 @@ try {
   await page.locator('input[type=file]').setInputFiles([fileURLToPath(new URL('./fixtures/smoke-reader.epub', import.meta.url))]);
   await page.getByText('已导入 1 本书', { exact: true }).waitFor();
   await page.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });
-  await page.locator('.book-card').filter({ hasText: 'smoke-reader' }).locator('.cover').click();
+  await page.locator('.book-card').filter({ hasText: 'iRead smoke fixture' }).locator('.cover').click();
   const frameWith = async text => {
     for (let i = 0; i < 80; i++) {
       for (const frame of page.frames().filter(frame => frame !== page.mainFrame())) {
@@ -139,14 +142,16 @@ try {
     return view?.renderer?.getContents?.()[0]?.overlayer?.element?.childElementCount === expected;
   }, count);
   await overlayCount(1);
-  await page.getByRole('button', { name: '下一页' }).click();
+  await page.keyboard.press('PageDown');
   await frameWith('Smoke test chapter two');
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
   await page.getByRole('button', { name: '我的笔记' }).click();
   await page.getByRole('heading', { name: '我的笔记' }).waitFor();
   await page.locator('.note-item').filter({ hasText: 'The study lamp is on.' }).locator('.note-locate').click();
   await frameWith('Smoke test chapter one');
   await overlayCount(1);
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
 
   assert.deepEqual(errors, [], 'no page errors');

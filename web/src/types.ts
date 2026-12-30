@@ -5,6 +5,12 @@ export interface Book {
   id: string;
   title: string;
   author: string;
+  /** Original file name stem, retained for the filename display preference. */
+  fileName?: string;
+  /** Embedded metadata title/author, retained for the metadata display preference. */
+  metadataTitle?: string;
+  metadataAuthor?: string;
+  metadataRevision?: number;
   format: BookFormat;
   size: number;
   sha256: string;
@@ -23,7 +29,13 @@ export interface Book {
   hlc?: string;
   /** local: file is in local IndexedDB; server: only metadata known, download on demand */
   source?: 'local' | 'server';
+  /** Per-book reader theme override; inherited from global settings when unset or 'inherit'. */
+  readerTheme?: ReaderSettings['theme'] | 'inherit';
 }
+
+export type ShelfMixedItem =
+  | { kind: 'folder'; collection: Collection; count: number; preview: Book[]; progress: number; statusRank: number }
+  | { kind: 'book'; book: Book };
 
 export interface Progress {
   bookId: string;
@@ -120,6 +132,12 @@ export interface ReaderSettings {
   theme: 'paper' | 'sepia' | 'night' | 'oled' | 'eink';
   fontSize: number;
   lineHeight: number;
+  /** paragraph gap in em */
+  paragraphSpacing: number;
+  /** clicking an EPUB footnote/angle mark jumps or shows inline info */
+  footnoteAction: 'jump' | 'popup';
+  /** shelf title source: embedded metadata or original file name */
+  bookInfoSource: 'metadata' | 'filename';
   fontFamily: string;
   /** UI (interface) font: 'default' or a custom font family name */
   uiFont?: string;
@@ -128,10 +146,14 @@ export interface ReaderSettings {
   /** first-line indent for flowing EPUB paragraphs */
   indent: boolean;
   fontBold: boolean;
+  /** reading text weight, 300–700 */
+  fontWeight: number;
   /** max width of the reading column in px when in scrolled mode */
   flow: 'paginated' | 'scrolled';
   gap: number;
   margin: number;
+  marginTop: number;
+  marginBottom: number;
   maxColumnCount: number;
   eink: boolean;
   einkRefreshEvery: number;
@@ -141,6 +163,23 @@ export interface ReaderSettings {
   tapToTurn: boolean;
   /** hide the header while reading; follow the browser fullscreen state */
   immersive: boolean;
+  /** fullscreen strategy: auto uses app immersive on touch devices, native elsewhere */
+  fullscreenMode: 'auto' | 'native' | 'immersive';
+  /** page brightness percentage, 40–100 (dimming only; never changes OS brightness) */
+  brightness: number;
+  /** system TTS speech rate */
+  ttsRate: number;
+  pageHeader: PageChromeConfig;
+  pageFooter: PageChromeConfig;
+}
+
+export type PageChromeToken = 'none' | 'title' | 'chapter' | 'page' | 'progress' | 'time' | 'battery';
+
+export interface PageChromeConfig {
+  show: boolean;
+  left: PageChromeToken;
+  center: PageChromeToken;
+  right: PageChromeToken;
 }
 
 export interface SyncMeta {
@@ -169,6 +208,8 @@ export interface FontEntry {
 export interface Collection {
   id: string;
   name: string;
+  /** Parent category for nested folders; undefined = root category. */
+  parentId?: string;
   createdAt: number;
   updatedAt: number;
   deleted?: boolean;

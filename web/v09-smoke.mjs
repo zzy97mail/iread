@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -33,29 +33,35 @@ try {
   await page.getByText('已导入 1 本书', { exact: true }).waitFor();
   await page.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });
 
-  // collection create + assign via metadata editor
-  await page.getByRole('button', { name: '新建合集' }).click();
-  const createCollection = page.getByRole('dialog', { name: '新建合集' });
-  await createCollection.locator('.dialog-input').fill('我的合集');
-  await createCollection.getByRole('button', { name: '创建', exact: true }).click();
-  await page.getByLabel('按合集筛选').waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('select[aria-label="按合集筛选"] option').length === 2);
-  assert.equal(await page.getByLabel('按合集筛选').locator('option').count(), 2, 'collection created');
-  await page.locator('.book-card').first().getByRole('button', { name: '编辑', exact: true }).click();
+  // category + nested category create, then assign via metadata editor
+  await page.getByRole('button', { name: '书架操作', exact: true }).click();
+  await page.getByRole('dialog', { name: '书架操作' }).getByRole('button', { name: /新建分类/ }).click();
+  const createCategory = page.getByRole('dialog', { name: '新建分类' });
+  await createCategory.locator('.dialog-input').fill('我的分类');
+  await createCategory.getByRole('button', { name: '创建', exact: true }).click();
+  await page.getByRole('button', { name: '打开分类：我的分类', exact: true }).waitFor();
+  await page.locator('.category-card').filter({ hasText: '我的分类' }).first().click({ button: 'right' });
+  const categorySheet = page.getByRole('dialog', { name: '分类操作' });
+  await categorySheet.getByRole('button', { name: /新建子分类/ }).click();
+  const createChild = page.getByRole('dialog', { name: '新建子分类' });
+  await createChild.locator('.dialog-input').fill('我的子分类');
+  await createChild.getByRole('button', { name: '创建', exact: true }).click();
+  await page.locator('.book-card').first().click({ button: 'right' });
+  await page.getByRole('dialog', { name: '书籍操作' }).getByRole('button', { name: /编辑书籍信息/ }).click();
   const dialog = page.getByRole('dialog', { name: '编辑书籍信息' });
   await dialog.waitFor();
   await page.getByLabel('编辑书名').fill('改名后的书');
   await page.getByLabel('编辑作者').fill('测试作者');
-  await page.getByLabel('归属合集').selectOption({ label: '我的合集' });
+  await chooseCustomOption(page, '归属分类', '我的分类 / 我的子分类');
   await dialog.getByRole('button', { name: '保存' }).click();
   await page.getByText('书籍信息已更新').waitFor();
+  await page.getByRole('button', { name: '打开分类：我的分类', exact: true }).click();
+  await page.getByRole('button', { name: '打开分类：我的子分类', exact: true }).click();
   await page.getByText('改名后的书').first().waitFor();
-  // filter by collection keeps the book visible
-  await page.getByLabel('按合集筛选').selectOption({ label: '我的合集' });
   assert.equal(await page.locator('.book-card').count(), 1);
-  await page.getByLabel('按合集筛选').selectOption({ label: '全部合集' });
   // back to edit and extract embedded metadata (no embedded metadata in txt, title kept)
-  await page.locator('.book-card').first().getByRole('button', { name: '编辑', exact: true }).click();
+  await page.locator('.book-card').first().click({ button: 'right' });
+  await page.getByRole('dialog', { name: '书籍操作' }).getByRole('button', { name: /编辑书籍信息/ }).click();
   await page.getByRole('button', { name: '从文件读取' }).click();
   await page.getByText('文件中没有可用的标题、作者或封面', { exact: false }).waitFor();
   await page.getByRole('button', { name: '取消' }).click();
@@ -72,10 +78,9 @@ try {
   await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
   await page.getByText(`已导入字体 ${fontName}`).waitFor();
   await page.locator('.font-list li').first().waitFor();
-  await page.getByLabel('正文字体').selectOption({ label: fontName });
+  await chooseCustomOption(page, '正文字体', fontName);
   await page.waitForTimeout(300);
   await page.getByLabel('墨水屏适配').check();
-  await page.getByLabel('沉浸阅读').check();
   await page.waitForTimeout(300);
   // settings persist across reload
   await page.reload();
@@ -84,9 +89,7 @@ try {
   await page.getByRole('button', { name: '阅读设置' }).click();
   await page.locator('.font-list li').first().waitFor();
   assert.equal(await page.getByLabel('墨水屏适配').isChecked(), true);
-  assert.equal(await page.getByLabel('沉浸阅读').isChecked(), true);
-  assert.equal(await page.getByLabel('正文字体').inputValue(), 'custom', 'custom font stays selected after reload');
-  assert.equal(await page.getByLabel('正文字体').locator('option:checked').innerText(), fontName);
+  assert.match(await page.getByRole('button', { name: '正文字体', exact: true }).innerText(), new RegExp(fontName), 'custom font stays selected after reload');
   // font binary synced to server
   const token = await page.evaluate(() => sessionStorage.getItem('iread.token'));
   assert.ok(token, 'token present');
@@ -97,13 +100,15 @@ try {
 
   // reader with custom font + eink/immersive classes
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
+  await page.getByRole('button', { name: '打开分类：我的分类', exact: true }).click();
+  await page.getByRole('button', { name: '打开分类：我的子分类', exact: true }).click();
   await page.locator('.book-card').first().locator('.cover').click();
   await page.locator('.txt-reader').waitFor();
   const shellClass = await page.locator('.reader-shell').getAttribute('class');
   assert.match(shellClass, /eink/);
   assert.match(shellClass, /immersive/);
   assert.equal(await page.locator('.reader-bar').isHidden(), true, 'immersive mode hides the toolbar');
-  assert.equal(await page.getByRole('button', { name: '显示工具栏' }).isVisible(), true, 'reveal button is available');
+  assert.equal(await page.getByRole('button', { name: '显示工具栏' }).count(), 0, 'no floating reveal button');
   const family = await page.locator('.txt-reader').evaluate(el => getComputedStyle(el).fontFamily);
   assert.match(family, /iRead-/, 'custom font applied to txt reader');
   // tap-to-turn: click right area scrolls down; center tap reveals chrome
@@ -114,12 +119,12 @@ try {
   await page.getByRole('button', { name: '返回书架' }).waitFor({ state: 'visible' });
   assert.equal(await page.locator('.reader-bar').isVisible(), true, 'center tap reveals toolbar');
   // fullscreen button enters fullscreen and hides the toolbar again
-  await page.getByRole('button', { name: '全屏阅读' }).click();
+  await page.getByRole('tab', { name: '更多设置', exact: true }).click();
+  await page.getByRole('button', { name: '进入全屏', exact: true }).click();
   await page.waitForFunction(() => !!document.fullscreenElement);
   await page.waitForFunction(() => document.querySelector('.reader-bar')?.hasAttribute('hidden'));
-  await page.getByRole('button', { name: '显示工具栏' }).click();
-  await page.getByRole('button', { name: '退出全屏' }).waitFor({ state: 'visible' });
-  await page.getByRole('button', { name: '退出全屏' }).click();
+  await revealReader(page);
+  await page.getByRole('button', { name: '退出全屏', exact: true }).click();
   await page.waitForFunction(() => !document.fullscreenElement);
   // React re-renders on the fullscreenchange event: immersive setting hides chrome again.
   await page.waitForFunction(() => document.querySelector('.reader-bar')?.hasAttribute('hidden'));
@@ -135,7 +140,7 @@ try {
   await page.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 1);
   // immersive mode: reveal the toolbar again (selection toolbar dismissed first)
   await page.evaluate(() => document.getSelection()?.removeAllRanges());
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '返回书架' }).click();
   await page.getByRole('button', { name: '我的笔记' }).click();

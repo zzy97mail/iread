@@ -2,7 +2,7 @@ export type IconName =
   | 'book' | 'notes' | 'stats' | 'user' | 'sync' | 'search' | 'plus'
   | 'settings' | 'admin' | 'lock' | 'logout' | 'back' | 'chevron'
   | 'check' | 'download' | 'trash' | 'edit' | 'chevronLeft' | 'chevronRight'
-  | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices';
+  | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices' | 'bookmark' | 'headphones' | 'folder';
 
 const paths: Record<IconName, string> = {
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
@@ -30,6 +30,9 @@ const paths: Record<IconName, string> = {
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   upload: '<path d="M12 20V9M8 13l4-4 4 4M5 4h14"/>',
   devices: '<rect x="3" y="5" width="13" height="10" rx="2"/><path d="M8 19h4M10 15v4"/><rect x="17" y="9" width="4" height="8" rx="1.5"/>',
+  bookmark: '<path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/>',
+  headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="2"/><rect x="17" y="13" width="4" height="7" rx="2"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
 };
 
 export function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {

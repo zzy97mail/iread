@@ -5,14 +5,20 @@ const TOKEN_KEY = 'iread.token';
 const SESSION_KEY = 'iread.offline-user';
 
 export function rememberAccount(user: UserInfo) {
-  if (user.mustChangePassword) sessionStorage.removeItem(SESSION_KEY);
-  else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user, expires: Date.now() + 86400000 }));
+  if (user.mustChangePassword) {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  } else {
+    const snapshot = JSON.stringify({ user, expires: Date.now() + 86400000 });
+    sessionStorage.setItem(SESSION_KEY, snapshot);
+    localStorage.setItem(SESSION_KEY, snapshot);
+  }
 }
 
 export function offlineAccount(): UserInfo | null {
   if (!getToken()) return null;
   try {
-    const { user, expires } = JSON.parse(sessionStorage.getItem(SESSION_KEY) || '{}');
+    const { user, expires } = JSON.parse(localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY) || '{}');
     if (expires > Date.now() && Number.isSafeInteger(user?.id) && user.id > 0 && !user.mustChangePassword) {
       return { ...user, isAdmin: false };
     }
@@ -21,12 +27,23 @@ export function offlineAccount(): UserInfo | null {
 }
 
 export function getToken(): string {
-  return sessionStorage.getItem(TOKEN_KEY) || '';
+  const local = localStorage.getItem(TOKEN_KEY);
+  if (local) return local;
+  const legacy = sessionStorage.getItem(TOKEN_KEY) || '';
+  // Migrate tabs already signed in under the old session-only build.
+  if (legacy) localStorage.setItem(TOKEN_KEY, legacy);
+  return legacy;
 }
 export function setToken(token: string) {
   sessionStorage.removeItem(SESSION_KEY);
-  if (token) sessionStorage.setItem(TOKEN_KEY, token);
-  else sessionStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(SESSION_KEY);
+  if (token) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(TOKEN_KEY, token);
+  } else {
+    sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+  }
 }
 
 export class ApiError extends Error {

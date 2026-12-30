@@ -72,6 +72,8 @@
   border-radius: 12px;
   background: var(--surface-soft);
 }
+.sheet-segments.is-wrap { flex-wrap: wrap; }
+.sheet-segments.is-wrap button { flex: 1 0 calc(33.333% - 4px); }
 .sheet-segments button {
   flex: 1;
   min-height: 40px;
