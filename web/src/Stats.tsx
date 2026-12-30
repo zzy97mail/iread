@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { db, deleteBookRecords, mergeBookRecords } from './lib/db';
 import { dayKey, formatDuration } from './lib/util';
-import type { Annotation, Book, ReadingSession } from './types';
+import type { Annotation, Book, ReadingGoalSettings, ReadingSession } from './types';
 import { ActionsMenu, useIsMobile } from './ActionsMenu';
 import { Icon } from './Icon';
 import { CustomSelect } from './CustomSelect';
 import { Sheet } from './Sheet';
 import { confirmDialog } from './Dialog';
+import { ReadingGoals } from './ReadingGoals';
 import { downloadBlob } from './lib/shareCard';
 import './stats.css';
 
@@ -21,6 +22,7 @@ type Range = keyof typeof ranges;
 type SummaryScope = 'day' | 'month' | 'year' | 'all';
 const STATS_MODULES = [
   { key: 'summary', label: '阅读总览', hint: '12 项核心阅读指标' },
+  { key: 'goals', label: '阅读目标', hint: '每日、每周和年度目标' },
   { key: 'trend', label: '阅读时间趋势', hint: '按月份展示阅读时长' },
   { key: 'preferences', label: '阅读偏好', hint: '分类与标签阅读占比' },
   { key: 'authors', label: '作者云', hint: '按阅读时长加权的作者' },
@@ -332,17 +334,19 @@ function ValueBars({ values, labels, caption, formatValue = (value: number) => S
   </div>;
 }
 
-function YearHeatmap({ dates, year, today }: { dates: Map<string, Period>; year: number; today: string }) {
+function YearHeatmap({ dates, year, today, dailyGoalSeconds = 0 }: { dates: Map<string, Period>; year: number; today: string; dailyGoalSeconds?: number }) {
   const cells = buildHeatCells(dates, year, today);
   return <div className="rs-heatmap-wrap">
     <div className="rs-heat-weekdays" aria-hidden="true">{weekdays.map(day => <span key={day}>{day}</span>)}</div>
     <div className="rs-heatmap" role="img" aria-label={`${year} 年阅读热力图`}>
-      {cells.map((cell, index) => cell
-        ? <span key={cell.key} className={`rs-heat-cell${cell.future ? ' is-future' : ''}`}
+      {cells.map((cell, index) => {
+        if (!cell) return <span key={`empty-${index}`} className="rs-heat-cell is-empty" />;
+        const metGoal = !cell.future && dailyGoalSeconds > 0 && cell.seconds >= dailyGoalSeconds;
+        return <span key={cell.key} className={`rs-heat-cell${cell.future ? ' is-future' : ''}${metGoal ? ' is-goal-met' : ''}`}
             data-heat={cell.future ? 0 : heat(cell.seconds)}
-            title={`${cell.key}：${formatDuration(cell.seconds)}`}
-            aria-label={`${cell.key}，阅读 ${formatDuration(cell.seconds)}`} />
-        : <span key={`empty-${index}`} className="rs-heat-cell is-empty" />)}
+            title={`${cell.key}：${formatDuration(cell.seconds)}${metGoal ? '，已达成每日目标' : ''}`}
+            aria-label={`${cell.key}，阅读 ${formatDuration(cell.seconds)}${metGoal ? '，已达成每日目标' : ''}`} />;
+      })}
     </div>
   </div>;
 }
@@ -367,8 +371,8 @@ function BookGrid({ books, progress, empty }: {
   </div>;
 }
 
-function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: {
-  year: number; years: number[]; books: Book[]; sessions: ReadingSession[]; dates: Map<string, Period>;
+function AnnualReport({ year, years, books, sessions, dates, goals, onYear, onClose }: {
+  year: number; years: number[]; books: Book[]; sessions: ReadingSession[]; dates: Map<string, Period>; goals?: ReadingGoalSettings;
   onYear: (year: number) => void; onClose: () => void;
 }) {
   const report = buildYearReport(sessions, dates, year);
@@ -376,6 +380,28 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
   const reportPeriod: Period = { seconds: report.seconds, chars: report.chars, notes: report.notes, books: report.books };
   const topBooks = [...report.books].sort(([, a], [, b]) => b.seconds - a.seconds).slice(0, 6);
   const titleOf = (id: string) => books.find(book => book.id === id)?.title || '书架外的书籍';
+  const dailyGoalMinutes = Math.max(0, Number(goals?.dailyMinutes) || 0);
+  const weeklyGoalDays = Math.min(7, Math.max(0, Number(goals?.weeklyDays) || 0));
+  const yearlyGoalBooks = Math.max(0, Number(goals?.yearlyBooks) || 0);
+  const dailyGoalDays = dailyGoalMinutes > 0 ? [...dates].filter(([key, value]) => key.length === 10 && key.startsWith(`${year}-`) && value.seconds >= dailyGoalMinutes * 60).length : 0;
+  const weekDays = new Map<string, number>();
+  for (const [key, value] of dates) {
+    if (key.length !== 10 || !key.startsWith(`${year}-`) || value.seconds < 60) continue;
+    const date = new Date(`${key}T12:00:00`);
+    const monday = shiftDate(key, -(date.getDay() + 6) % 7);
+    weekDays.set(monday, (weekDays.get(monday) ?? 0) + 1);
+  }
+  const weeklyGoalWeeks = weeklyGoalDays > 0 ? [...weekDays.values()].filter(count => count >= weeklyGoalDays).length : 0;
+  const yearlyFinished = books.filter(book => {
+    if (book.deleted || book.status !== 'finished') return false;
+    const finishedAt = book.finishedAt ?? book.lastOpenedAt ?? book.updatedAt;
+    return Number.isFinite(finishedAt) && new Date(finishedAt).getFullYear() === year;
+  }).length;
+  const goalItems = [
+    ...(dailyGoalMinutes > 0 ? [{ label: '每日阅读', value: `${dailyGoalDays} 天达标`, hint: `目标 ${dailyGoalMinutes} 分钟` }] : []),
+    ...(weeklyGoalDays > 0 ? [{ label: '每周阅读', value: `${weeklyGoalWeeks} 周达标`, hint: `目标 ${weeklyGoalDays} 天/周` }] : []),
+    ...(yearlyGoalBooks > 0 ? [{ label: '年度读完', value: `${yearlyFinished}/${yearlyGoalBooks} 本`, hint: `${year} 年` }] : []),
+  ];
   const exportMarkdown = () => {
     const lines = [
       `# ${year} 年度阅读报告`, '',
@@ -386,6 +412,7 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
       `- 阅读字数：${formatCount(report.chars)} 字`, '',
       '## 月度阅读时长',
       ...report.monthly.map((value, index) => `- ${index + 1} 月：${formatDuration(value)}`), '',
+      ...(goalItems.length ? ['## 阅读目标', ...goalItems.map(item => `- ${item.label}：${item.value}（${item.hint}）`), ''] : []),
       '## 年度书单',
       ...topBooks.map(([id, book], index) => `${index + 1}. 《${titleOf(id)}》 — ${formatDuration(book.seconds)}`), '',
       `导出时间：${new Date().toLocaleString('zh-CN')}`,
@@ -433,6 +460,10 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
       ctx.fillStyle = '#77736b'; ctx.font = '20px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
       ctx.fillText(`${index + 1}`, chartX + index * width + width / 2 - 5, chartY + chartH + 14);
     });
+    if (goalItems.length) {
+      ctx.fillStyle = '#1c1c1c'; ctx.font = '22px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+      ctx.fillText(goalItems.map(item => `${item.label} ${item.value}`).join('  ·  '), margin, 948);
+    }
     ctx.fillStyle = '#1c1c1c'; ctx.font = '700 32px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
     ctx.fillText('年度书单', margin, 1010);
     ctx.font = '28px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
@@ -466,6 +497,9 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
       <div className="rs-card"><span>阅读字数</span><strong>{formatCount(report.chars)} 字</strong><small>按阅读进度估算</small></div>
     </div>
     {!report.seconds && !report.notes && <p className="rs-empty">这一年还没有阅读记录。</p>}
+    {goalItems.length > 0 && <section className="rs-panel report-goals"><div className="rs-row"><h2>阅读目标</h2><small>{year} 年</small></div>
+      <div className="rs-detail-grid">{goalItems.map(item => <div key={item.label}><span>{item.label}</span><strong>{item.value}</strong><small>{item.hint}</small></div>)}</div>
+    </section>}
     <section className="rs-panel"><div className="rs-row"><h2>月度阅读时长</h2><small className="rs-caption">{year} 年</small></div>
       <HabitBars values={report.monthly} labels={report.monthly.map((_, i) => `${i + 1}`)} caption={`${year} 年月度阅读时长`} /></section>
     <section className="rs-panel rs-habits"><div className="rs-row"><h2>阅读习惯</h2><small className="rs-caption">{year} 年</small></div>
@@ -475,7 +509,7 @@ function AnnualReport({ year, years, books, sessions, dates, onYear, onClose }: 
   </section>;
 }
 
-export function Stats({ books }: { books: Book[] }) {
+export function Stats({ books, goals, onOpenSettings }: { books: Book[]; goals?: ReadingGoalSettings; onOpenSettings?: () => void }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStats>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
@@ -517,6 +551,7 @@ export function Stats({ books }: { books: Book[] }) {
   const { all, dates, days, read, marks, thoughts, bookmarks, speed, hours, weekdaySeconds, bookNotes } = data;
   const shelf = books.filter(book => !book.deleted);
   const currentYear = Number(today.slice(0, 4));
+  const dailyGoalSeconds = Math.max(0, Number(goals?.dailyMinutes) || 0) * 60;
   const scopePrefix = summaryScope === 'day' ? selected : summaryScope === 'month' ? selected.slice(0, 7) : summaryScope === 'year' ? selected.slice(0, 4) : '';
   const scopeMatch = (key: string) => summaryScope === 'all' || (summaryScope === 'day' ? key === selected : key.startsWith(scopePrefix));
   const summarySessions = data.sessions.filter(session => !session.deleted && scopeMatch(session.dayKey));
@@ -712,14 +747,16 @@ export function Stats({ books }: { books: Book[] }) {
     setRange('day');
   }
   function exportCsv() {
-    const lines = ['date,activeSeconds,minutes,notes,chars'];
-    for (const [key, p] of dayRows) lines.push([key, p.seconds, (p.seconds / minute).toFixed(2), p.notes, p.chars].join(','));
+    const lines = ['date,activeSeconds,minutes,notes,chars,dailyGoalMinutes,weeklyGoalDays,yearlyGoalBooks'];
+    for (const [key, p] of dayRows) lines.push([key, p.seconds, (p.seconds / minute).toFixed(2), p.notes, p.chars,
+      goals?.dailyMinutes ?? 0, goals?.weeklyDays ?? 0, goals?.yearlyBooks ?? 0].join(','));
     download('iread-stats.csv', lines.join('\n'), 'text/csv;charset=utf-8');
   }
   function exportJson() {
     const payload = {
       exportedAt: new Date().toISOString(),
       totals: { activeSeconds: all.seconds, readingDays: days.size, booksRead: read, notes: all.notes, chars: all.chars, speed },
+      goals: { dailyMinutes: goals?.dailyMinutes ?? 0, weeklyDays: goals?.weeklyDays ?? 0, yearlyBooks: goals?.yearlyBooks ?? 0 },
       days: dayRows.map(([date, p]) => ({ date, activeSeconds: p.seconds, notes: p.notes, chars: p.chars })),
       books: [...all.books].map(([bookId, p]) => ({
         bookId, title: books.find(book => book.id === bookId)?.title || '书架外的书籍',
@@ -755,7 +792,7 @@ export function Stats({ books }: { books: Book[] }) {
     icon: <Icon name="list" size={18} />, onSelect: openManager,
   }];
   if (reportYear !== null) return <AnnualReport year={reportYear} years={reportYears} books={books}
-    sessions={data.sessions} dates={dates} onYear={setReportYear} onClose={() => setReportYear(null)} />;
+    sessions={data.sessions} dates={dates} goals={goals} onYear={setReportYear} onClose={() => setReportYear(null)} />;
 
   const averageStartLabel = averageStart == null ? '—' : (() => {
     const totalMinutes = Math.round(averageStart * 60);
@@ -839,6 +876,10 @@ export function Stats({ books }: { books: Book[] }) {
       </div>
     </section>
 
+    <section className="rs-panel rs-goals-panel" aria-label="阅读目标" hidden={!visibleModules.goals}>
+      <ReadingGoals goals={goals} sessions={data.sessions} books={books} onSetup={onOpenSettings} />
+    </section>
+
     <section className="rs-panel rs-trend-panel" aria-label="阅读时间趋势" hidden={!visibleModules.trend}>
       <div className="rs-row"><div><h2>阅读时间趋势</h2><small>{currentYear} 年每月阅读时长</small></div><span className="rs-pill">{currentYear}</span></div>
       <HabitBars values={yearTrend.monthly} labels={['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']} caption={`${currentYear} 年每月阅读时长`} />
@@ -917,8 +958,8 @@ export function Stats({ books }: { books: Book[] }) {
 
     <section className="rs-panel rs-heatmap-panel" aria-label="阅读热力图" hidden={!visibleModules.heatmap}>
       <div className="rs-row"><div><h2>阅读热力图</h2><small>{currentYear} 年阅读足迹</small></div><span className="rs-pill">{currentYear}</span></div>
-      <YearHeatmap dates={dates} year={currentYear} today={today} />
-      <p className="rs-caption">每个小格代表一天。颜色越深，阅读时间越长。</p>
+      <YearHeatmap dates={dates} year={currentYear} today={today} dailyGoalSeconds={dailyGoalSeconds} />
+      <p className="rs-caption">每个小格代表一天。颜色越深，阅读时间越长。{dailyGoalSeconds > 0 ? '带描边的日期完成了每日目标。' : ''}</p>
     </section>
 
     <section className="rs-panel rs-books-panel" aria-label="读完的书" hidden={!visibleModules.finished}>
@@ -983,8 +1024,9 @@ export function Stats({ books }: { books: Book[] }) {
             const nextPeriod = i + 1 < length ? dates.get(`${monthKey}-${String(i + 2).padStart(2, '0')}`) : undefined;
             const column = (offset + i) % 7;
             const bookSummary = dayBookRows(dayPeriod).map(book => `${book.title} ${formatDuration(book.seconds)}`).join('、');
-            const caption = `${key}，阅读 ${formatDuration(seconds)}，新增笔记 ${dayPeriod?.notes ?? 0} 条${bookSummary ? `，书籍：${bookSummary}` : ''}`;
-            return <button key={key} style={i === 0 ? { gridColumnStart: offset + 1 } : undefined}
+            const metGoal = dailyGoalSeconds > 0 && seconds >= dailyGoalSeconds;
+            const caption = `${key}，阅读 ${formatDuration(seconds)}，新增笔记 ${dayPeriod?.notes ?? 0} 条${bookSummary ? `，书籍：${bookSummary}` : ''}${metGoal ? '，已达成每日目标' : ''}`;
+            return <button key={key} className={metGoal ? 'is-goal-met' : undefined} style={i === 0 ? { gridColumnStart: offset + 1 } : undefined}
               title={caption} aria-label={caption} aria-current={key === today ? 'date' : undefined}
               aria-pressed={range === 'day' && selected === key} data-heat={heat(seconds)} disabled={key > today}
               onClick={() => showDay(key)}>

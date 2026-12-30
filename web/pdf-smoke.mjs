@@ -3,7 +3,7 @@
 // PDF search, bookmarks and annotation jump from the notes page.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -27,7 +27,7 @@ try {
   await page.getByLabel('用户名').fill(`pdf-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-pdf-password');
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('fixtures/lamp.pdf', import.meta.url)));
   await page.getByText('已导入 1 本书').waitFor();
   await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
@@ -76,7 +76,7 @@ try {
   // Reopen the book and confirm persisted marks are rendered without a new click.
   await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.locator('.book-card .cover').click();
   await page.locator('foliate-view').waitFor();
   await waitPdf();

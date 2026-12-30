@@ -46,6 +46,8 @@ export function Settings({ settings, fonts, onSave, onFontsChanged, notify }: Pr
   const uiFontOptions = [{ value: 'default', label: '跟随系统' }, ...fonts.map(font => ({ value: font.family, label: font.name }))];
   const refreshOptions = [[0, '关闭'], [4, '每 4 页'], [6, '每 6 页'], [10, '每 10 页'], [20, '每 20 页']].map(([value, label]) => ({ value: String(value), label: String(label) }));
   const idleOptions = [[30, '30 秒'], [60, '1 分钟'], [120, '2 分钟'], [300, '5 分钟'], [600, '10 分钟']].map(([value, label]) => ({ value: String(value), label: String(label) }));
+  const goals = settings.readingGoals ?? { dailyMinutes: 0, weeklyDays: 0, yearlyBooks: 0 };
+  const updateGoals = (patch: Partial<typeof goals>) => onSave({ readingGoals: { ...goals, ...patch } });
 
   const uploadFont = async (file: File | undefined) => {
     if (!file || busy) return;
@@ -104,6 +106,13 @@ export function Settings({ settings, fonts, onSave, onFontsChanged, notify }: Pr
       <ToggleRow label="墨水屏适配" hint="分页、单栏、关闭动画与高亮底色" checked={settings.eink} onChange={v => onSave({ eink: v })} />
       <div className="setting-item setting-select"><div className="setting-label"><span>整页刷新</span><small>墨水屏下每隔几页全屏闪黑一次，清除残影</small></div><CustomSelect label="墨水屏刷新间隔" value={String(settings.einkRefreshEvery)} options={refreshOptions} onChange={value => onSave({ einkRefreshEvery: Number(value) })} /></div>
       <div className="setting-item setting-select"><div className="setting-label"><span>闲置暂停</span><small>长时间无操作后自动暂停阅读计时</small></div><CustomSelect label="闲置暂停" value={String(settings.idleTimeout)} options={idleOptions} onChange={value => onSave({ idleTimeout: Number(value) })} /></div>
+    </div>
+
+    <div className="settings-card goals-settings-card"><h3>阅读目标</h3>
+      <p className="muted font-hint">目标只用于首页和统计页的进度提示，不发送提醒，也不会打断阅读；设为 0 即关闭。</p>
+      <div className="setting-item setting-range"><div className="setting-label"><span>每日阅读分钟</span><small>当天有效阅读达到该分钟数</small></div><BigRange label="每日阅读分钟" value={goals.dailyMinutes} min={0} max={180} step={5} valueText={goals.dailyMinutes ? `${goals.dailyMinutes} 分钟` : '关闭'} onChange={value => updateGoals({ dailyMinutes: value })} /></div>
+      <div className="setting-item setting-range"><div className="setting-label"><span>每周阅读天数</span><small>周一至周日中有效阅读（满 1 分钟）的天数</small></div><BigRange label="每周阅读天数" value={goals.weeklyDays} min={0} max={7} step={1} valueText={goals.weeklyDays ? `${goals.weeklyDays} 天` : '关闭'} onChange={value => updateGoals({ weeklyDays: value })} /></div>
+      <div className="setting-item setting-range"><div className="setting-label"><span>每年读完书籍</span><small>自然年内标记为已读的书籍数量</small></div><BigRange label="每年读完书籍" value={goals.yearlyBooks} min={0} max={100} step={1} valueText={goals.yearlyBooks ? `${goals.yearlyBooks} 本` : '关闭'} onChange={value => updateGoals({ yearlyBooks: value })} /></div>
     </div>
 
     <div className="settings-card"><h3>自定义字体</h3>

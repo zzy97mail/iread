@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -25,7 +25,7 @@ try {
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 
   // import a TXT book
   const text = '第一章 开端\n' + '这是一段原创的阅读测试文字。\n'.repeat(60) + '第二章 继续\n' + '河流流向远方。\n'.repeat(60) + '河流[末页].';
@@ -84,7 +84,7 @@ try {
   await page.waitForTimeout(300);
   // settings persist across reload
   await page.reload();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   await page.locator('.font-list li').first().waitFor();

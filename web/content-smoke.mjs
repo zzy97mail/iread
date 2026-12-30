@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -39,7 +39,7 @@ try {
   await page.getByLabel('用户名').fill(`content-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-content-password');
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 
   const text = '第一章 开始\n\n阅读让时间留下痕迹。\n' + '这是用于年度报告和分享卡片的测试文本。\n'.repeat(30);
   await page.locator('input[type=file]').setInputFiles({ name: '年度内容.txt', mimeType: 'text/plain', buffer: Buffer.from(text) });

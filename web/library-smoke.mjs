@@ -1,6 +1,6 @@
 // Library smoke: tags, tag filter, drag-and-drop import, cloud upload and permanent deletion.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { openShelf, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -18,7 +18,7 @@ try {
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 
   const text = name => `第一章 ${name}\n` + `${name}的测试正文，用于验证书库管理。\n`.repeat(20);
   await page.locator('input[type=file]').setInputFiles([

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -24,7 +24,7 @@ try {
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 
   const text = '第一章 开端\n' + '这是一段原创的阅读测试文字。\n'.repeat(120) + '第二章 继续\n' + '河流流向远方。\n'.repeat(160) + '河流[末页].';
   await page.locator('input[type=file]').setInputFiles([{ name: '标注测试.txt', mimeType: 'text/plain', buffer: Buffer.from(text) }]);
@@ -53,7 +53,7 @@ try {
   await chooseCustomOption(page, '墨水屏刷新间隔', '每 4 页');
   await page.waitForTimeout(300);
   await page.reload();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '阅读设置' }).click();
   assert.match(await page.getByRole('button', { name: '墨水屏刷新间隔', exact: true }).innerText(), /每 4 页/, 'e-ink refresh interval persists');
@@ -115,7 +115,7 @@ try {
 
   // 5) the same "查看原文" jump for a streamed EPUB mark: annotate chapter one, move away, reopen.
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.locator('input[type=file]').setInputFiles([fileURLToPath(new URL('./fixtures/smoke-reader.epub', import.meta.url))]);
   await page.getByText('已导入 1 本书', { exact: true }).waitFor();
   await page.getByText('已导入 1 本书', { exact: true }).waitFor({ state: 'hidden' });

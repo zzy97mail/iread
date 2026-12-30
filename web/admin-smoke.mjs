@@ -1,6 +1,6 @@
 // Run only on a fresh, disposable iRead server: this changes the bootstrap password.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { openShelf, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/, 'Use a disposable local instance');
@@ -87,7 +87,7 @@ try {
   await button(dialog, '启用用户').click();
   await row.getByText(/读者 · 正常/).waitFor();
   await login(reader, name, password);
-  await reader.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(reader);
   assert.equal(await button(reader, '管理控制台').count(), 0);
   await reader.close();
 

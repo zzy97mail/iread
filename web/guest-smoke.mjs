@@ -1,6 +1,6 @@
 // Guest mode smoke: use the local library without an account, then register and merge.
 import assert from 'node:assert/strict';
-import { launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -15,7 +15,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.goto('/');
   await page.getByRole('button', { name: '先不登录，本地阅读', exact: true }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   const text = '第一章 离线\n' + '本地阅读测试段落，登录之后应该完整保留。\n'.repeat(30);
   await page.locator('input[type=file]').setInputFiles([{ name: '离线测试.txt', mimeType: 'text/plain', buffer: Buffer.from(text) }]);
   await page.getByText('已导入 1 本书', { exact: true }).waitFor();
@@ -31,14 +31,14 @@ try {
   await page.getByRole('button', { name: '划线', exact: true }).click();
   await revealReader(page);
   await page.getByRole('button', { name: '返回书架' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '登录以同步' }).click();
   await page.getByRole('button', { name: /立即注册/ }).click();
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByText('离线测试', { exact: true }).first().waitFor();
   assert.equal(await page.evaluate(() => localStorage.getItem('iread.guest')), null, 'guest mode flag cleared after merge');
   await page.getByRole('button', { name: '我的笔记' }).click();

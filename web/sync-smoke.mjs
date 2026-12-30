@@ -1,6 +1,6 @@
 // Two-device conflict smoke: offline edits on two devices must surface a recoverable conflict.
 import assert from 'node:assert/strict';
-import { chooseCustomOption, launchBrowser } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -18,7 +18,7 @@ try {
   await first.getByLabel('用户名').fill(username);
   await first.getByLabel('密码').fill(password);
   await first.getByRole('button', { name: '注册并开始阅读' }).click();
-  await first.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(first);
 
   const secondCtx = await browser.newContext({ baseURL, viewport: { width: 1100, height: 800 } });
   const second = await secondCtx.newPage();
@@ -27,7 +27,7 @@ try {
   await second.getByLabel('用户名').fill(username);
   await second.getByLabel('密码').fill(password);
   await second.getByRole('button', { name: '进入书架', exact: true }).click();
-  await second.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(second);
   await second.waitForTimeout(500);
 
   await firstCtx.setOffline(true);

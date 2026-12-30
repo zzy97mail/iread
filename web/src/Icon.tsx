@@ -1,10 +1,11 @@
 export type IconName =
-  | 'book' | 'notes' | 'stats' | 'user' | 'sync' | 'search' | 'plus'
+  | 'home' | 'book' | 'notes' | 'stats' | 'user' | 'sync' | 'search' | 'plus'
   | 'settings' | 'admin' | 'lock' | 'logout' | 'back' | 'chevron'
   | 'check' | 'download' | 'trash' | 'edit' | 'chevronLeft' | 'chevronRight'
   | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices' | 'bookmark' | 'headphones' | 'folder';
 
 const paths: Record<IconName, string> = {
+  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5M9 21v-6h6v6"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   notes: '<path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/>',
   stats: '<path d="M5 20V10M12 20V4M19 20v-7"/>',

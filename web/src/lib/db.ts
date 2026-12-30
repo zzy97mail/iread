@@ -191,6 +191,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   paragraphSpacing: 0.8,
   footnoteAction: 'jump',
   bookInfoSource: 'metadata',
+  readingGoals: { dailyMinutes: 0, weeklyDays: 0, yearlyBooks: 0 },
   fontFamily: 'serif',
   justify: true,
   hyphenate: false,
@@ -228,6 +229,7 @@ export interface LocalSettingsCache {
 function normalizeSettings(parsed: Partial<ReaderSettings>): ReaderSettings {
   return {
     ...DEFAULT_SETTINGS, ...parsed,
+    readingGoals: { ...DEFAULT_SETTINGS.readingGoals, ...(parsed.readingGoals ?? {}) },
     pageHeader: { ...DEFAULT_SETTINGS.pageHeader, ...(parsed.pageHeader ?? {}) },
     pageFooter: { ...DEFAULT_SETTINGS.pageFooter, ...(parsed.pageFooter ?? {}) },
   };
@@ -373,6 +375,10 @@ export async function backfillBookInfo(): Promise<boolean> {
     if (metadataRevision !== book.metadataRevision) patch.metadataRevision = metadataRevision;
     if (cover !== book.cover) patch.cover = cover;
     if (book.title === fileName && metadataTitle !== book.title) patch.title = metadataTitle;
+    if (book.status === 'finished' && book.finishedAt === undefined) {
+      patch.finishedAt = book.lastOpenedAt ?? book.updatedAt;
+      patch.finishedAtInferred = true;
+    }
     if (Object.keys(patch).length) {
       await db.books.update(book.id, { ...patch, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
       changed = true;
@@ -462,7 +468,18 @@ export async function restoreBook(id: string) {
 }
 
 export async function setBookStatus(id: string, status: BookStatus) {
-  await db.books.update(id, { status, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+  const book = await db.books.get(id);
+  const patch: Partial<Book> = { status, updatedAt: Date.now(), dirty: true, hlc: nextHlc() };
+  if (status === 'finished') {
+    if (book?.status !== 'finished' || book.finishedAt === undefined) {
+      patch.finishedAt = Date.now();
+      patch.finishedAtInferred = false;
+    }
+  } else if (book?.status === 'finished') {
+    patch.finishedAt = undefined;
+    patch.finishedAtInferred = undefined;
+  }
+  await db.books.update(id, patch);
 }
 
 export async function updateBookMeta(id: string, patch: Partial<Book>) {

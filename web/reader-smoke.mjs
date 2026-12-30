@@ -2,7 +2,7 @@
 // Reading UI: clean reading state, center-tap top/bottom menus, page chrome,
 // per-book theme, live appearance, custom selects, large sliders and note composer.
 import assert from 'node:assert/strict';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -35,11 +35,11 @@ try {
   await page.getByLabel('用户名').fill(`reader-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-reader-password');
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   // Login survives closing the tab/page (persistent token, not session-only).
   const reopened = await context.newPage();
   await reopened.goto('/');
-  await reopened.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(reopened);
   await reopened.close();
   const text = '第一章 测试\n\n' + '阅读界面测试文本，菜单与信息应该安静而清楚。\n'.repeat(160);
   const chooserPromise = page.waitForEvent('filechooser');
@@ -197,7 +197,7 @@ try {
   // Per-book theme and page chrome configuration survive reopening.
   await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByRole('button', { name: `阅读《${title}》`, exact: true }).click();
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-shell.theme-sepia').waitFor();
@@ -217,9 +217,9 @@ try {
   await menu.waitFor({ state: 'hidden' });
   await page.locator('.reader-shell').waitFor();
   await page.evaluate(() => history.back());
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.reload();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByRole('button', { name: `阅读《${title}》`, exact: true }).click();
   await page.locator('.txt-reader').waitFor();
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.txt-reader')).fontSize === '22px');

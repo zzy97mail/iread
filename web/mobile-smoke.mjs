@@ -1,6 +1,6 @@
 // Mobile shell smoke: more menus, dialogs, sliders and narrow-width overflow.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { openShelf, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -18,7 +18,7 @@ try {
   await page.getByLabel('用户名').fill(`mobile-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-mobile-password');
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   assert.equal(await page.getByRole('button', { name: '全部', exact: true }).evaluate(element => getComputedStyle(element).borderTopWidth), '0px', 'active shelf filter has no grey box');
   assert.equal(await page.getByRole('button', { name: '全部', exact: true }).evaluate(element => getComputedStyle(element).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)', 'browser tap highlight is disabled');
 
@@ -159,7 +159,7 @@ try {
   // Narrow phone: pages must not overflow horizontally.
   await page.setViewportSize({ width: 320, height: 780 });
   await page.getByRole('button', { name: '我的书架', exact: true }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   assert.equal(await noOverflow(), true, '320px shelf has no horizontal overflow');
   await page.getByRole('button', { name: '我的笔记', exact: true }).click();
   await page.getByRole('heading', { name: '我的笔记' }).waitFor();

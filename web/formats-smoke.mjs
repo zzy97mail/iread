@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -17,6 +17,7 @@ try {
   await page.getByLabel('用户名').fill(`formats-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-format-password');
   await button('注册并开始阅读').click();
+  await openShelf(page);
   const chooserPromise = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '书架操作', exact: true }).click();
   await page.getByRole('button', { name: /导入书籍/ }).click();

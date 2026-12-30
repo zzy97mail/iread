@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
-import { launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -15,7 +15,7 @@ try {
   await page.getByLabel('用户名').fill('clock-' + Date.now());
   await page.getByLabel('密码').fill('disposable-clock-password');
   await click('注册并开始阅读');
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.getByText('↻ 同步', { exact: true }).waitFor();
   await page.context().setOffline(true);
   await page.getByText('离线 · 等待联网').waitFor();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Sync diagnostics, offline cache status and full-resync recovery.
 import assert from 'node:assert/strict';
-import { chooseCustomOption, launchBrowser } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -16,7 +16,7 @@ try {
   await page.getByLabel('用户名').fill(`reliability-${Date.now()}`);
   await page.getByLabel('密码').fill('disposable-reliability-password');
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
   await page.locator('input[type=file]').setInputFiles({
     name: '离线状态.txt', mimeType: 'text/plain', buffer: Buffer.from('离线状态测试。\n'.repeat(30)),
   });

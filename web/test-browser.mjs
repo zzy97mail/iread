@@ -49,3 +49,12 @@ export async function chooseCustomOption(page, triggerName, optionName, scope = 
   await scope.getByRole('button', { name: triggerName, exact: true }).click();
   await page.getByRole('option', { name: optionName, exact: true }).click();
 }
+
+
+/** v0.17 opens on the Reading home page; navigate to the shelf when a test needs it. */
+export async function openShelf(page) {
+  const heading = page.getByRole('heading', { name: '我的书架' });
+  if (await heading.isVisible().catch(() => false)) return;
+  await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
+  await heading.waitFor();
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Account security smoke: user-visible sessions, revoking another device, and login throttling.
 import assert from 'node:assert/strict';
-import { launchBrowser } from './test-browser.mjs';
+import { openShelf, launchBrowser } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -19,7 +19,7 @@ try {
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 
   // Create a second session for the same account from another device.
   const loginResponse = await fetch(new URL('/api/auth/login', baseURL), {

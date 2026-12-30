@@ -1,0 +1,69 @@
+.home-page { padding-bottom: 44px; }
+.home-heading { margin-bottom: 24px; }
+.home-date { margin: 4px 0 0; color: var(--text-2); font-size: 13px; }
+
+.home-reading-scroll {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  padding: 2px 0 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.home-reading-scroll::-webkit-scrollbar { display: none; }
+.home-book-card {
+  display: block;
+  flex: 0 0 96px;
+  width: 96px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  scroll-snap-align: start;
+}
+.home-book-cover {
+  display: flex;
+  width: 96px;
+  height: 140px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--surface-soft);
+  color: var(--text-2);
+  font-size: 26px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .09);
+}
+.home-book-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.home-reading-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+.home-reading-empty > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.home-reading-empty strong { font-size: 14px; font-weight: 500; }
+.home-reading-empty small { color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.home-reading-empty button { min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 12px; white-space: nowrap; }
+
+.home-goals { margin-top: 26px; padding: 18px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
+.home-goals .reading-goals-head h3 { font-size: 20px; }
+
+@media (max-width: 760px) {
+  .home-page { padding-bottom: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-reading-scroll { scroll-behavior: auto; }
+}
+.theme-eink .home-book-cover { border: 1px solid #000; box-shadow: none; }
+.theme-eink .home-reading-empty { border-color: #000; }
+.theme-eink .home-reading-empty button { border: 1px solid #000; background: #fff; color: #000; }

@@ -1,0 +1,25 @@
+.reading-goals { color: var(--text); }
+.reading-goals-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.reading-goals-head h3 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
+.reading-goals-head small { display: block; margin-top: 3px; color: var(--text-2); font-size: 11px; }
+.reading-goals-setup { min-height: 34px; padding: 0 11px; border-radius: 999px; background: var(--surface-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
+.reading-goals-list { margin-top: 14px; }
+.reading-goal-row { padding: 11px 0; border-top: 1px solid var(--line); }
+.reading-goal-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.reading-goal-meta > span { color: var(--text-2); font-size: 12px; }
+.reading-goal-meta strong { color: var(--text); font-size: 17px; font-weight: 650; white-space: nowrap; }
+.reading-goal-meta strong small { color: var(--text-2); font-size: 12px; font-weight: 400; }
+.reading-goal-track { height: 6px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }
+.reading-goal-track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.reading-goal-row > small { display: block; margin-top: 5px; color: var(--text-2); font-size: 11px; }
+.reading-goal-row > small.is-done { color: var(--accent); }
+.reading-goals.is-empty { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.reading-goals.is-empty > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.reading-goals.is-empty strong { font-size: 14px; font-weight: 500; }
+.reading-goals.is-empty small { color: var(--text-2); font-size: 12px; line-height: 1.5; }
+@media (max-width: 420px) {
+  .reading-goals.is-empty { align-items: flex-start; }
+}
+.theme-eink .reading-goals-setup { border: 1px solid #000; background: #fff; color: #000; }
+.theme-eink .reading-goal-track { border: 1px solid #000; background: #fff; }
+.theme-eink .reading-goal-track > span { background: #000; }

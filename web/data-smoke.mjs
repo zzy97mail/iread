@@ -1,7 +1,7 @@
 // Data portability smoke: full backup/restore across accounts and self-service account deletion.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -16,7 +16,7 @@ async function register(page, username) {
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '注册并开始阅读' }).click();
-  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(page);
 }
 
 try {
@@ -40,7 +40,7 @@ try {
   await a.getByRole('button', { name: '划线', exact: true }).click();
   await revealReader(a);
   await a.getByRole('button', { name: '返回书架' }).click();
-  await a.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(a);
   await a.getByRole('button', { name: '我的', exact: true }).click();
   await a.getByRole('button', { name: '阅读设置' }).click();
   await chooseCustomOption(a, '主题', '暖棕');
@@ -68,7 +68,7 @@ try {
   await b.locator('dialog.dialog-panel').getByRole('button', { name: '选择备份文件', exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles({ name: 'backup.iread', mimeType: 'application/zip', buffer: backup });
-  await b.getByRole('heading', { name: '我的书架' }).waitFor();
+  await openShelf(b);
   await b.getByText('备份测试', { exact: true }).first().waitFor();
   await b.getByRole('button', { name: '我的笔记' }).click();
   await b.locator('.note-item').first().waitFor();

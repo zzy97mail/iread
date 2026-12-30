@@ -9,6 +9,7 @@ import type { Annotation, Book, Bookmark, Collection, FontEntry, PageChromeToken
 import { decodeText, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
+import { Home } from './Home';
 import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText, textAnchor } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
@@ -27,7 +28,7 @@ import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
 
-type Page = 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
+type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
 const GUEST_FLAG = 'iread.guest';
 type ImportItem = { id: string; name: string; file: File; status: 'queued' | 'importing' | 'done' | 'error'; error?: string };
 type ShelfSort = 'recent' | 'added' | 'title' | 'author' | 'progress' | 'status';
@@ -45,6 +46,7 @@ const SHELF_LAYOUTS: [ShelfLayout, string][] = [
 const BOOK_STATUS_RANK: Record<string, number> = { reading: 0, want: 1, shelved: 2, finished: 3, dropped: 4 };
 
 const navItems = [
+  { key: 'home', label: '阅读', aria: '阅读首页', icon: 'home' },
   { key: 'shelf', label: '书架', aria: '我的书架', icon: 'book' },
   { key: 'notes', label: '笔记', aria: '我的笔记', icon: 'notes' },
   { key: 'stats', label: '统计', aria: '阅读统计', icon: 'stats' },
@@ -59,7 +61,8 @@ function resetSession() {
 
 export default function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [page, setPage] = useState<Page>('shelf');
+  const [page, setPage] = useState<Page>('home');
+  const [settingsReturn, setSettingsReturn] = useState<Page>('me');
   const [books, setBooks] = useState<Book[]>([]);
   const [recordBooks, setRecordBooks] = useState<Book[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
@@ -79,6 +82,10 @@ export default function App() {
     if (next === page) { window.scrollTo({ top: 0 }); return; }
     savePageScroll();
     setPage(next);
+  };
+  const openSettings = (from: Page) => {
+    setSettingsReturn(from);
+    goPage('settings');
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
   useEffect(() => {
@@ -264,6 +271,23 @@ export default function App() {
   if (!settings) return null;
   if (reading) return <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
     onSettings={applySettingsPatch} onClose={() => { setReading(null); void load(); restorePageScroll(120); }} />;
+  const continueBook = async (book: Book) => {
+    let target = book;
+    if (book.source === 'server') {
+      if (offline) { setToast('离线时无法打开云端书籍'); return; }
+      try {
+        if (!await fetchBookFile(book)) throw new Error('找不到书籍文件，请稍后重试');
+        await load();
+        target = await db.books.get(book.id) ?? book;
+      } catch (error) {
+        setToast(error instanceof Error ? error.message : '无法打开云端书籍');
+        return;
+      }
+    }
+    if (!target.status || target.status === 'want') void setBookStatus(target.id, 'reading');
+    savePageScroll();
+    setReading({ book: target, settings });
+  };
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
     ? ({ '--ui-font': fontStack(settings.uiFont) } as CSSProperties) : undefined;
 
@@ -311,11 +335,11 @@ export default function App() {
     const result = await syncNow({ why: 'manual' });
     setToast(result.lastError ?? (result.running ? '正在同步' : '同步完成'));
   };
-  const activeNav = page === 'settings' || page === 'admin' ? 'me' : page;
+  const activeNav = page === 'admin' ? 'me' : page === 'settings' ? settingsReturn : page;
   const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
   return <div className={`app-shell theme-${settings.theme}`} style={uiStyle}>
     <header className="app-nav">
-      <button type="button" className="brand" onClick={() => goPage('shelf')} aria-label="iRead 书架">
+      <button type="button" className="brand" onClick={() => goPage('home')} aria-label="iRead 首页">
         <span className="brand-logo"><Icon name="book" size={18} /></span>
         <span className="brand-name">iRead</span>
       </button>
@@ -336,6 +360,8 @@ export default function App() {
     </header>
     <main className="main-area">
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
+      {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={book => void continueBook(book)}
+        onShelf={() => goPage('shelf')} onSetup={() => openSettings('home')} />}
       {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => {
         if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
         savePageScroll();
@@ -349,12 +375,12 @@ export default function App() {
         savePageScroll();
         setReading({ book, settings, anchor });
       }} />}
-      {page === 'stats' && <Stats books={recordBooks} />}
-      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={() => goPage('settings')}
+      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats')} />}
+      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={() => openSettings('me')}
         onAdmin={() => goPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
         notify={setToast} onDeleteAccount={() => void deleteCurrentAccount()} />}
       {page === 'settings' && <>
-        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
+        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage(settingsReturn)}><Icon name="back" size={16} />{settingsReturn === 'me' ? '返回我的' : settingsReturn === 'home' ? '返回阅读' : settingsReturn === 'stats' ? '返回统计' : '返回'}</button></div>
         <Settings settings={settings} fonts={fonts} onSave={applySettingsPatch}
           onFontsChanged={async () => { try { setFonts(await ensureFontsLoaded()); } catch { setToast('无法读取字体'); } }} notify={setToast} />
       </>}

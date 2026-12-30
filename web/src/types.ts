@@ -21,6 +21,9 @@ export interface Book {
   totalChars?: number;
   cover?: string;
   status?: BookStatus;
+  /** When the book was marked finished; inferred for older finished records. */
+  finishedAt?: number;
+  finishedAtInferred?: boolean;
   /** shelf group (collection id), undefined = ungrouped */
   collectionId?: string;
   tags?: string[];
@@ -128,6 +131,12 @@ export interface ServerSettings {
   user: UserInfo;
 }
 
+export interface ReadingGoalSettings {
+  dailyMinutes: number;
+  weeklyDays: number;
+  yearlyBooks: number;
+}
+
 export interface ReaderSettings {
   theme: 'paper' | 'sepia' | 'night' | 'oled' | 'eink';
   fontSize: number;
@@ -138,6 +147,7 @@ export interface ReaderSettings {
   footnoteAction: 'jump' | 'popup';
   /** shelf title source: embedded metadata or original file name */
   bookInfoSource: 'metadata' | 'filename';
+  readingGoals: ReadingGoalSettings;
   fontFamily: string;
   /** UI (interface) font: 'default' or a custom font family name */
   uiFont?: string;

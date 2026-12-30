@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -25,7 +25,7 @@ try {
     await page.getByLabel('用户名').fill(account);
     await page.getByLabel('密码').fill(password);
     await page.getByRole('button', { name: register ? '注册并开始阅读' : '进入书架' }).click();
-    await page.getByRole('heading', { name: '我的书架' }).waitFor();
+    await openShelf(page);
   };
   const first = await open();
   await signIn(first, username, true);

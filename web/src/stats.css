@@ -448,3 +448,26 @@
 .reading-stats .rs-scope-tabs button { min-height: 28px; padding: 0 11px; border-radius: 999px; color: var(--rs-muted); font-size: 12px; }
 .reading-stats .rs-scope-tabs button[aria-pressed="true"] { background: var(--rs-paper); color: var(--rs-ink); font-weight: 650; box-shadow: var(--shadow-sm); }
 
+
+/* Daily goal completion markers */
+.reading-stats .rs-calendar button.is-goal-met::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  z-index: 2;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rs-accent);
+}
+.reading-stats .rs-heat-cell.is-goal-met { outline: 1px solid var(--rs-accent); outline-offset: -1px; }
+.theme-eink .reading-stats .rs-calendar button.is-goal-met::before { border: 1px solid #000; background: #000; }
+.theme-eink .reading-stats .rs-heat-cell.is-goal-met { outline-color: #000; }
+
+/* Annual report goal summary */
+.reading-stats .report-goals .rs-detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.reading-stats .report-goals .rs-detail-grid small { color: var(--rs-muted); font-size: 10px; }
+@media (max-width: 760px) {
+  .reading-stats .report-goals .rs-detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
