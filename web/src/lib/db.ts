@@ -406,6 +406,36 @@ export async function deleteBookRecords(id: string) {
   });
 }
 
+export async function mergeBookRecords(sourceIds: string[], targetId: string) {
+  const sources = [...new Set(sourceIds)].filter(id => id !== targetId);
+  if (!sources.length) return;
+  await db.transaction('rw', [db.sessions, db.annotations, db.bookmarks, db.progress], async () => {
+    const now = Date.now();
+    let bestProgress = await db.progress.get(targetId);
+    if (bestProgress?.deleted) bestProgress = undefined;
+    for (const sourceId of sources) {
+      const progress = await db.progress.get(sourceId);
+      if (progress && !progress.deleted && (!bestProgress || progress.updatedAt > bestProgress.updatedAt)) bestProgress = progress;
+      if (progress) await db.progress.put({ ...progress, deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
+    }
+    if (bestProgress) await db.progress.put({ ...bestProgress, bookId: targetId, deleted: false, dirty: true, hlc: nextHlc(), updatedAt: now });
+    for (const sourceId of sources) {
+      for (const session of await db.sessions.where('bookId').equals(sourceId).toArray()) {
+        if (session.deleted) continue;
+        await db.sessions.put({ ...session, bookId: targetId, updatedAt: now, dirty: true, hlc: nextHlc() });
+      }
+      for (const annotation of await db.annotations.where('bookId').equals(sourceId).toArray()) {
+        if (annotation.deleted) continue;
+        await db.annotations.put({ ...annotation, bookId: targetId, updatedAt: now, dirty: true, hlc: nextHlc() });
+      }
+      for (const bookmark of await db.bookmarks.where('bookId').equals(sourceId).toArray()) {
+        if (bookmark.deleted) continue;
+        await db.bookmarks.put({ ...bookmark, bookId: targetId, updatedAt: now, dirty: true, hlc: nextHlc() });
+      }
+    }
+  });
+}
+
 export async function purgeBook(id: string, keepRecords = false) {
   await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
     const now = Date.now();
