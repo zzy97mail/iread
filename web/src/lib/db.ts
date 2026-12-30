@@ -387,6 +387,11 @@ export async function backfillBookInfo(): Promise<boolean> {
   return changed;
 }
 
+/** Remove only the downloaded file on this device; book metadata and cloud copy remain. */
+export async function removeLocalBookFile(id: string) {
+  await db.files.delete(id);
+}
+
 export async function deleteBook(id: string) {
   const book = await db.books.get(id);
   if (!book) return;

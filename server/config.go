@@ -84,7 +84,7 @@ func loadConfig() *Config {
 	if err == nil {
 		c.DataDir = abs
 	}
-	c.DBPath = filepath.Join(c.DataDir, "iread.db")
+	c.DBPath = filepath.Join(c.DataDir, "accounts.sqlite")
 	c.StorageLocalDir = filepath.Join(c.DataDir, "blobs")
 	c.AllowRegister = envBool("IREAD_ALLOW_REGISTER", true)
 	c.WebDAVBaseURL = envOr("IREAD_WEBDAV_URL", "")

@@ -49,4 +49,4 @@ fi
 mkdir -p "$DATA_DIR"
 cp -a "$SRC"/. "$DATA_DIR"/
 echo "恢复完成: $DATA_DIR"
-echo "请确认没有旧的 iread.db-wal / iread.db-shm 残留，再启动服务。"
+echo "请确认没有旧的 accounts.sqlite-wal / accounts.sqlite-shm 残留，再启动服务；自定义用户数据目录需单独恢复。"

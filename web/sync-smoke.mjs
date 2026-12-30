@@ -34,11 +34,11 @@ try {
   await secondCtx.setOffline(true);
   // Second device saves first (lower HLC), first device saves later (higher HLC).
   await second.getByRole('button', { name: '我的', exact: true }).click();
-  await second.getByRole('button', { name: '阅读设置' }).click();
-  await chooseCustomOption(second, '主题', '暖棕');
+  await second.getByRole('button', { name: '阅读偏好' }).click();
+  await chooseCustomOption(second, '闲置暂停', '30 秒');
   await first.getByRole('button', { name: '我的', exact: true }).click();
-  await first.getByRole('button', { name: '阅读设置' }).click();
-  await chooseCustomOption(first, '主题', '夜间');
+  await first.getByRole('button', { name: '阅读偏好' }).click();
+  await chooseCustomOption(first, '闲置暂停', '5 分钟');
   await first.waitForTimeout(300);
 
   const firstPush = first.waitForResponse(r => r.url().endsWith('/api/sync/push') && r.request().method() === 'POST' && r.ok());
@@ -56,11 +56,11 @@ try {
   await second.getByRole('button', { name: '保留本地' }).click();
   await second.getByText('已保留本地版本，正在重新同步').waitFor();
   await second.getByText('同步冲突').waitFor({ state: 'hidden' });
-  await second.getByRole('button', { name: '阅读设置' }).click();
-  await second.getByRole('heading', { name: '阅读设置' }).waitFor();
+  await second.getByRole('button', { name: '阅读偏好' }).click();
+  await second.getByRole('heading', { name: '阅读偏好' }).waitFor();
   // The keep-local write reaches the UI when the follow-up sync finishes and reloads settings.
-  await second.waitForFunction(() => document.querySelector('button[aria-label="主题"]')?.textContent?.includes('暖棕'), null, { timeout: 10000 });
-  assert.match(await second.getByRole('button', { name: '主题', exact: true }).innerText(), /暖棕/, 'local setting is kept after recovery');
+  await second.waitForFunction(() => document.querySelector('button[aria-label="闲置暂停"]')?.textContent?.includes('30 秒'), null, { timeout: 10000 });
+  assert.match(await second.getByRole('button', { name: '闲置暂停', exact: true }).innerText(), /30 秒/, 'local setting is kept after recovery');
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: sync conflict visible and keep-local recovery');
 } finally {

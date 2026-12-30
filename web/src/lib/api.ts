@@ -281,3 +281,17 @@ export function adminAudit(limit = 100) {
 export function adminDevices() {
   return request<{ devices: { userId: number; username: string; deviceId: string; name: string; platform: string; lastSeenAt: number }[] }>('/admin/devices');
 }
+
+export interface MyStorage {
+  usersRoot: string;
+  userDir: string;
+  layout: string[];
+  size: number;
+  folders: Record<string, number>;
+}
+export function myStorage() { return request<MyStorage>('/me/storage'); }
+export function adminSetUsersRoot(usersRoot: string) {
+  return request<{ ok: boolean; usersRoot: string; oldRoot?: string; unchanged?: boolean }>('/admin/storage', {
+    method: 'PATCH', body: JSON.stringify({ usersRoot }),
+  });
+}

@@ -768,3 +768,9 @@
 
 /* Keep the header row in layout while a chapter head image covers it. */
 .reader-shell.header-covered .reader-page-header { visibility: hidden; }
+
+.reader-time-estimate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--reader-line); border-radius: 10px; }
+.reader-time-estimate > div { display: grid; gap: 3px; min-width: 0; }
+.reader-time-estimate span { color: var(--reader-muted); font-size: 11px; }
+.reader-time-estimate strong { color: var(--reader-fg); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.reader-time-estimate > small { grid-column: 1 / -1; color: var(--reader-muted); font-size: 11px; }

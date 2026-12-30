@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader, setReaderTheme } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/,
@@ -163,11 +163,12 @@ try {
   const checkWidth = async page => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'horizontal overflow');
   await checkWidth(first);
   await first.getByRole('button', { name: '我的', exact: true }).click();
-  await first.getByRole('button', { name: '阅读设置' }).click();
-  await chooseCustomOption(first, '主题', '墨水屏');
+  await first.getByRole('button', { name: '阅读偏好' }).click();
+  await first.getByRole('heading', { name: '阅读偏好' }).waitFor();
+  await checkWidth(first);
+  await setReaderTheme(first, '墨水屏');
   await first.locator('.app-shell.theme-eink').waitFor();
   await checkWidth(first);
-  await first.getByRole('button', { name: '我的书架' }).click();
   await epubBook.click();
   await chapter('Smoke test chapter one');
   await checkWidth(first);

@@ -20,7 +20,7 @@ func newSyncTestServer(t *testing.T) (*Server, *UserRow) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = store.db.Close() })
+	t.Cleanup(func() { _ = store.data.Close(); _ = store.db.Close() })
 	result, err := store.db.Exec(`INSERT INTO users(username,pass_hash,quota_bytes,created_at) VALUES(?,?,?,?)`, "sync-test", "", 1<<20, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +29,11 @@ func newSyncTestServer(t *testing.T) (*Server, *UserRow) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &Server{cfg: &Config{DataDir: dir}, store: store, blobs: &localBackend{dir: filepath.Join(dir, "blobs")}}
+	files := NewUserFolders(filepath.Join(dir, "users"))
+	if err := files.EnsureUser(uid); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{cfg: &Config{DataDir: dir}, store: store, files: files, blobs: &localBackend{dir: filepath.Join(dir, "users")}}
 	return srv, &UserRow{ID: uid, Username: "sync-test", QuotaBytes: 1 << 20}
 }
 
@@ -164,7 +168,7 @@ func TestSyncCompactionAndSnapshot(t *testing.T) {
 		}
 	}
 	old := time.Now().Add(-100 * 24 * time.Hour).UnixMilli()
-	if _, err := srv.store.db.Exec(`UPDATE changes SET updated_at=? WHERE id IN ('old-1','old-2')`, old); err != nil {
+	if _, err := srv.store.data.Exec(`UPDATE changes SET updated_at=? WHERE id IN ('old-1','old-2')`, old); err != nil {
 		t.Fatal(err)
 	}
 	before := srv.store.maxSeq()
@@ -176,7 +180,7 @@ func TestSyncCompactionAndSnapshot(t *testing.T) {
 		t.Fatalf("compaction marker=%d removed=%d, want marker 2 and 2 removed", marker, removed)
 	}
 	var remaining int
-	if err := srv.store.db.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&remaining); err != nil {
+	if err := srv.store.data.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&remaining); err != nil {
 		t.Fatal(err)
 	}
 	if remaining != 2 {
@@ -260,7 +264,7 @@ func TestSyncCompactionCanBeDisabled(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("push status = %d", w.Code)
 	}
-	if _, err := srv.store.db.Exec(`UPDATE changes SET updated_at=?`, time.Now().Add(-200*24*time.Hour).UnixMilli()); err != nil {
+	if _, err := srv.store.data.Exec(`UPDATE changes SET updated_at=?`, time.Now().Add(-200*24*time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	marker, removed, err := srv.store.compactChanges(0)
@@ -268,7 +272,7 @@ func TestSyncCompactionCanBeDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := srv.store.db.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&count); err != nil {
+	if err := srv.store.data.QueryRow(`SELECT COUNT(*) FROM changes`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if marker != 0 || removed != 0 || count != 1 {

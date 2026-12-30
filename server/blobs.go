@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -78,7 +79,7 @@ func (s *Server) handleBlobs(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.store.db.Query(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE user_id=? ORDER BY created_at DESC`, u.ID)
+		rows, err := s.store.data.Query(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE user_id=? ORDER BY created_at DESC`, u.ID)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "查询失败")
 			return
@@ -102,6 +103,8 @@ func (s *Server) handleBlobs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	s.storageMu.RLock()
+	defer s.storageMu.RUnlock()
 	q := r.URL.Query()
 	name := filepath.Base(strings.ReplaceAll(q.Get("name"), "\\", "/"))
 	kind := q.Get("kind")
@@ -118,7 +121,11 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	// A retry after a lost response can be an existing file even at full quota.
 	limit := s.store.userQuotaBytes(u.ID)
-	tmp, err := os.CreateTemp(s.cfg.DataDir, "upload-*")
+	if err := s.files.EnsureUser(u.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "无法创建用户目录")
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Join(s.files.UserDir(u.ID), "cache"), "upload-*")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "io_error", "无法创建临时文件")
 		return
@@ -145,7 +152,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	defer lock.Unlock()
 	// dedupe within user
 	var existingID string
-	if err := s.store.db.QueryRow(`SELECT id FROM blobs WHERE user_id=? AND sha256=?`, u.ID, sum).Scan(&existingID); err == nil {
+	if err := s.store.data.QueryRow(`SELECT id FROM blobs WHERE user_id=? AND sha256=?`, u.ID, sum).Scan(&existingID); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"duplicate": true, "blob": s.blobMeta(existingID)})
 		return
 	}
@@ -154,7 +161,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	blobID := "b_" + randomHex(12)
-	key := fmt.Sprintf("u/%d/%s/%s", u.ID, kind, sum)
+	key := s.storageBlobKey(u.ID, kind, sum)
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		writeErr(w, http.StatusInternalServerError, "io_error", "写入失败")
 		return
@@ -165,9 +172,18 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if _, err := s.store.db.Exec(`INSERT INTO blobs(id,user_id,sha256,size,name,kind,created_at) VALUES(?,?,?,?,?,?,?)`,
+	if _, err := s.store.data.Exec(`INSERT INTO blobs(id,user_id,sha256,size,name,kind,created_at) VALUES(?,?,?,?,?,?,?)`,
 		blobID, u.ID, sum, n, name, kind, now); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "保存失败")
+		return
+	}
+	contentLock := s.userContentLock(u.ID)
+	contentLock.Lock()
+	persistErr := s.persistUser(u.ID)
+	contentLock.Unlock()
+	if persistErr != nil {
+		log.Printf("persist user %d after upload failed: %v", u.ID, persistErr)
+		writeErr(w, http.StatusInternalServerError, "io_error", "保存用户数据失败")
 		return
 	}
 	s.store.audit(&u.ID, u.Username, "upload", fmt.Sprintf("%s %s %d", kind, name, n))
@@ -176,13 +192,15 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) blobMeta(id string) BlobMeta {
 	var b BlobMeta
-	_ = s.store.db.QueryRow(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE id=?`, id).
+	_ = s.store.data.QueryRow(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE id=?`, id).
 		Scan(&b.ID, &b.Name, &b.Kind, &b.Sha256, &b.Size, &b.CreatedAt)
 	return b
 }
 
 func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	s.storageMu.RLock()
+	defer s.storageMu.RUnlock()
 	rest := strings.TrimPrefix(r.URL.Path, "/api/blobs/")
 	id := rest
 	if i := strings.IndexByte(rest, '/'); i >= 0 {
@@ -192,19 +210,28 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	var owner int64
 	var name, kind string
 	meta.ID = id
-	err := s.store.db.QueryRow(`SELECT user_id,sha256,size,name,kind,created_at FROM blobs WHERE id=?`, id).
+	err := s.store.data.QueryRow(`SELECT user_id,sha256,size,name,kind,created_at FROM blobs WHERE id=?`, id).
 		Scan(&owner, &meta.Sha256, &meta.Size, &name, &kind, &meta.CreatedAt)
 	if err != nil || owner != u.ID {
 		writeErr(w, http.StatusNotFound, "not_found", "文件不存在")
 		return
 	}
 	meta.Name, meta.Kind = name, kind
-	key := fmt.Sprintf("u/%d/%s/%s", u.ID, kind, meta.Sha256)
+	key := s.storageBlobKey(u.ID, kind, meta.Sha256)
 	if r.Method == http.MethodDelete {
 		if err := s.blobs.Delete(r.Context(), key); err != nil {
 			s.store.audit(&u.ID, u.Username, "blob_delete_failed", err.Error())
 		}
-		_, _ = s.store.db.Exec(`DELETE FROM blobs WHERE id=?`, id)
+		contentLock := s.userContentLock(u.ID)
+		contentLock.Lock()
+		_, _ = s.store.data.Exec(`DELETE FROM blobs WHERE id=?`, id)
+		persistErr := s.persistUser(u.ID)
+		contentLock.Unlock()
+		if persistErr != nil {
+			log.Printf("persist user %d after blob delete failed: %v", u.ID, persistErr)
+			writeErr(w, http.StatusInternalServerError, "io_error", "保存用户数据失败")
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
@@ -219,7 +246,7 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rc.Close()
 	// Buffer to a temp file so http.ServeContent can handle Range requests for any backend.
-	tmp, err := os.CreateTemp(s.cfg.DataDir, "serve-*")
+	tmp, err := os.CreateTemp(filepath.Join(s.files.UserDir(u.ID), "cache"), "serve-*")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "io_error", "读取失败")
 		return
@@ -244,12 +271,13 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"backend": s.cfg.StorageBackend, "blobMode": s.cfg.DirectMode,
 			"presign": s.cfg.PresignEnabled, "localDir": s.cfg.StorageLocalDir,
-			"webdav": map[string]any{"url": s.cfg.WebDAVBaseURL, "prefix": s.cfg.WebDAVPrefix, "user": s.cfg.WebDAVUser},
-			"s3":     map[string]any{"endpoint": s.cfg.S3Endpoint, "bucket": s.cfg.S3Bucket, "region": s.cfg.S3Region, "useSSL": s.cfg.S3UseSSL},
+			"usersRoot": s.files.Root(),
+			"webdav":    map[string]any{"url": s.cfg.WebDAVBaseURL, "prefix": s.cfg.WebDAVPrefix, "user": s.cfg.WebDAVUser},
+			"s3":        map[string]any{"endpoint": s.cfg.S3Endpoint, "bucket": s.cfg.S3Bucket, "region": s.cfg.S3Region, "useSSL": s.cfg.S3UseSSL},
 		})
 		return
 	}
-	methodNotAllowed(w)
+	s.handleAdminStorageChange(w, r)
 }
 
 func (s *Server) handleAdminStorageTest(w http.ResponseWriter, r *http.Request) {

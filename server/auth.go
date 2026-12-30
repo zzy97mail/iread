@@ -240,6 +240,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	if err := s.files.EnsureUser(id); err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "无法创建用户目录")
+		return
+	}
 	s.recordDevice(id, r)
 	token, err := s.createSession(id, req.DeviceID)
 	if err != nil {
@@ -488,12 +492,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		rows, err := s.store.db.Query(`SELECT sha256, kind FROM blobs WHERE user_id=?`, u.ID)
+		rows, err := s.store.data.Query(`SELECT sha256, kind FROM blobs WHERE user_id=?`, u.ID)
 		if err == nil {
 			for rows.Next() {
 				var sha, kind string
 				if rows.Scan(&sha, &kind) == nil {
-					_ = s.blobs.Delete(r.Context(), fmtS3Key(u.ID, kind, sha))
+					_ = s.blobs.Delete(r.Context(), s.storageBlobKey(u.ID, kind, sha))
 				}
 			}
 			rows.Close()
@@ -502,6 +506,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "db_error", "注销失败")
 			return
 		}
+		_ = s.store.deleteUserContent(u.ID)
+		_ = s.files.RemoveUser(u.ID)
 		s.store.audit(nil, u.Username, "account_delete", "")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
@@ -576,10 +582,15 @@ func (s *Server) ensureBootstrap() {
 	if err != nil {
 		log.Fatalf("bootstrap: hash failed: %v", err)
 	}
-	_, err = s.store.db.Exec(`INSERT INTO users(username,pass_hash,is_admin,quota_bytes,must_change_password,created_at) VALUES(?,?,1,?,1,?)`,
+	res, err := s.store.db.Exec(`INSERT INTO users(username,pass_hash,is_admin,quota_bytes,must_change_password,created_at) VALUES(?,?,1,?,1,?)`,
 		s.cfg.AdminUser, hash, s.defaultQuotaBytes(), time.Now().UnixMilli())
 	if err != nil {
 		log.Fatalf("bootstrap: insert admin failed: %v", err)
+	}
+	if id, err := res.LastInsertId(); err == nil {
+		if err := s.files.EnsureUser(id); err != nil {
+			log.Fatalf("bootstrap: create user files failed: %v", err)
+		}
 	}
 	if generated {
 		log.Printf("============================================================")

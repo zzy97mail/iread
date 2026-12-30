@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Snapshot an iRead data directory (SQLite DB + local blob files).
+# Snapshot an iRead data directory (account DB + per-user data files).
 set -euo pipefail
 
 usage() {
@@ -11,7 +11,7 @@ usage() {
   # 先停止服务，再备份默认的 ./data 目录到 ./backups
   scripts/backup.sh ./data ./backups
 
-备份包含 iread.db 和 blobs/；使用外部 WebDAV/S3 存储时仍需另行备份外部存储。
+备份包含 accounts.sqlite、users/（每个账号的数据目录）；如果提供了自定义用户数据根目录，请同时备份该目录。使用外部 WebDAV/S3 存储时仍需另行备份外部存储。
 EOF
 }
 

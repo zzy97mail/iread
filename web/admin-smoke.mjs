@@ -37,6 +37,11 @@ try {
   await button(page, '进入书架').waitFor();
   await login(page, 'admin', replacement);
   await button(page, '我的').click();
+  await button(page, '存储与缓存').click();
+  await page.getByRole('heading', { name: '存储与缓存' }).waitFor();
+  await page.getByLabel('新目录').waitFor();
+  await page.getByText('当前账号目录', { exact: true }).waitFor();
+  await button(page, '返回我的').click();
   await button(page, '管理控制台').click();
   const registration = page.getByRole('switch', { name: '自助注册' });
   const initialRegistration = await registration.isChecked();

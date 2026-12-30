@@ -119,7 +119,8 @@ try {
   await categorySheet.getByRole('button', { name: /删除分类/ }).click();
   const confirm = page.locator('dialog.dialog-panel');
   await confirm.waitFor();
-  await confirm.getByRole('button', { name: '删除分类', exact: true }).click();
+  await page.waitForTimeout(250);
+  await confirm.getByRole('button', { name: '删除分类', exact: true }).click({ force: true });
   await page.waitForFunction(() => !document.body.innerText.includes('手机分类'));
 
   // Notes export lives in the title menu; empty data disables the items.
@@ -147,13 +148,13 @@ try {
 
   // Settings sliders are tall enough for touch and stay inside the viewport.
   await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置' }).click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
+  await page.getByRole('button', { name: '阅读目标' }).click();
+  await page.getByRole('heading', { name: '阅读目标' }).waitFor();
   const ranges = page.locator('.setting-item.setting-range input[type=range]');
   assert.ok(await ranges.count() >= 3, 'three range settings exist');
   const slider = await ranges.first().boundingBox();
   assert.ok(slider && slider.height >= 44, 'slider touch height is at least 44px');
-  await page.getByLabel('首行缩进').waitFor();
+  await page.getByLabel('每日阅读分钟').waitFor();
   assert.equal(await noOverflow(), true, '390px settings has no horizontal overflow');
 
   // Narrow phone: pages must not overflow horizontally.

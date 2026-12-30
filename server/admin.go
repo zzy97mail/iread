@@ -32,10 +32,10 @@ func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
 	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM users WHERE last_seen_at > ?`, time.Now().Add(-7*24*time.Hour).UnixMilli()).Scan(&activeUsers)
 	var blobs int
 	var size sql.NullInt64
-	_ = s.store.db.QueryRow(`SELECT COUNT(*), SUM(size) FROM blobs`).Scan(&blobs, &size)
+	_ = s.store.data.QueryRow(`SELECT COUNT(*), SUM(size) FROM blobs`).Scan(&blobs, &size)
 	var items, annotations int
-	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM items WHERE deleted=0`).Scan(&items)
-	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM items WHERE deleted=0 AND kind='annotation'`).Scan(&annotations)
+	_ = s.store.data.QueryRow(`SELECT COUNT(*) FROM items WHERE deleted=0`).Scan(&items)
+	_ = s.store.data.QueryRow(`SELECT COUNT(*) FROM items WHERE deleted=0 AND kind='annotation'`).Scan(&annotations)
 	var devices int
 	_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM devices`).Scan(&devices)
 	// uploads in last 14 days via audit
@@ -69,9 +69,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		// The SQLite pool has a single connection. Never issue nested queries while rows are open.
 		rows, err := s.store.db.Query(`SELECT u.id,u.username,u.is_admin,u.disabled,u.quota_bytes,u.must_change_password,u.created_at,u.last_seen_at,
-			(SELECT COALESCE(SUM(size),0) FROM blobs WHERE user_id=u.id),
-			(SELECT COUNT(*) FROM devices WHERE user_id=u.id),
-			(SELECT COUNT(*) FROM blobs WHERE user_id=u.id AND kind='book')
+			(SELECT COUNT(*) FROM devices WHERE user_id=u.id)
 			FROM users u ORDER BY u.id ASC`)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "查询失败")
@@ -81,10 +79,12 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		out := []adminUserRow{}
 		for rows.Next() {
 			var u adminUserRow
-			if err := rows.Scan(&u.ID, &u.Username, &u.IsAdmin, &u.Disabled, &u.QuotaBytes, &u.MustChangePassword, &u.CreatedAt, &u.LastSeenAt, &u.UsedBytes, &u.DeviceCount, &u.BookCount); err != nil {
+			if err := rows.Scan(&u.ID, &u.Username, &u.IsAdmin, &u.Disabled, &u.QuotaBytes, &u.MustChangePassword, &u.CreatedAt, &u.LastSeenAt, &u.DeviceCount); err != nil {
 				writeErr(w, http.StatusInternalServerError, "db_error", "读取用户失败")
 				return
 			}
+			u.UsedBytes = s.userDataBytes(u.ID)
+			_ = s.store.data.QueryRow(`SELECT COUNT(*) FROM blobs WHERE user_id=? AND kind='book'`, u.ID).Scan(&u.BookCount)
 			out = append(out, u)
 		}
 		if rows.Err() != nil {
@@ -233,18 +233,20 @@ func (s *Server) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// delete blobs from backend for this user
-		rows, err := s.store.db.Query(`SELECT sha256,kind FROM blobs WHERE user_id=?`, id)
+		rows, err := s.store.data.Query(`SELECT sha256,kind FROM blobs WHERE user_id=?`, id)
 		if err == nil {
 			for rows.Next() {
 				var sha, kind string
 				if rows.Scan(&sha, &kind) == nil {
-					key := fmtS3Key(id, kind, sha)
+					key := s.storageBlobKey(id, kind, sha)
 					_ = s.blobs.Delete(r.Context(), key)
 				}
 			}
 			rows.Close()
 		}
 		_, _ = s.store.db.Exec(`DELETE FROM users WHERE id=?`, id)
+		_ = s.store.deleteUserContent(id)
+		_ = s.files.RemoveUser(id)
 		s.store.audit(&admin.ID, admin.Username, "admin_delete_user", username)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
@@ -253,7 +255,7 @@ func (s *Server) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func fmtS3Key(uid int64, kind, sha string) string {
-	return "u/" + strconv.FormatInt(uid, 10) + "/" + kind + "/" + sha
+	return blobKey(uid, kind, sha)
 }
 
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {

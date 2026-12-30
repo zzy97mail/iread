@@ -154,8 +154,13 @@ try {
   await setRange(menu.getByLabel('阅读亮度'), 80);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.reader-canvas')).filter.includes('brightness'));
 
-  // Progress tab jumps the current book.
+  // Progress tab jumps the current book and shows the elapsed/remaining estimate.
   await menu.getByRole('tab', { name: '进度', exact: true }).click();
+  const timeEstimate = menu.getByRole('group', { name: '阅读时间估计' });
+  await timeEstimate.waitFor();
+  await timeEstimate.getByText('已读', { exact: true }).waitFor();
+  await timeEstimate.getByText('预计还需', { exact: true }).waitFor();
+  assert.match(await timeEstimate.innerText(), /按当前进度和阅读速度估算/);
   await setRange(menu.getByLabel('阅读进度'), 50);
   await page.waitForFunction(() => parseInt(document.querySelector('.reader-progress')?.textContent || '0', 10) > 0);
   assert.ok(await page.locator('.txt-reader').evaluate(element => element.scrollTop > 0), 'progress slider seeks the TXT reader');
@@ -227,15 +232,14 @@ try {
   await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
 
-  // The same page chrome options are present on the settings page, using custom selects.
+  // Reading appearance is owned by the reader; the global preference page must not duplicate it.
   await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置', exact: true }).click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
-  assert.match(await page.getByRole('button', { name: '页头左侧', exact: true }).innerText(), /章节/);
-  assert.match(await page.getByRole('button', { name: '页脚左侧', exact: true }).innerText(), /时间/);
-  assert.equal(await page.getByLabel('显示页头').isChecked(), true);
-  assert.equal(await page.getByLabel('显示页脚').isChecked(), true);
-  assert.equal(await page.locator('.settings-page select').count(), 0, 'reading settings use custom selects');
+  await page.getByRole('button', { name: '阅读偏好', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读偏好' }).waitFor();
+  await page.getByRole('button', { name: '书籍名称来源', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '主题', exact: true }).count(), 0, 'theme is not duplicated in global settings');
+  assert.equal(await page.getByRole('button', { name: '字号', exact: true }).count(), 0, 'font size is not duplicated in global settings');
+  assert.equal(await page.getByRole('button', { name: '页头左侧', exact: true }).count(), 0, 'page chrome is not duplicated in global settings');
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: clean reading state, center-tap menus, page chrome, custom selects, sliders, per-book theme and note composer');

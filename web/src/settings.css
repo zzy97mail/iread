@@ -159,3 +159,13 @@
 .theme-eink .switch input:checked + .switch-track { background: #000; }
 .theme-eink .switch-track::after { background: #000; box-shadow: none; }
 .theme-eink .switch input:checked + .switch-track::after { background: #fff; }
+
+.storage-page .storage-path { display: block; max-width: 100%; padding: 7px 9px; margin-top: 4px; overflow-wrap: anywhere; border-radius: 8px; background: rgba(127, 127, 127, .1); font-size: 12px; }
+.storage-page .storage-field { display: grid; gap: 6px; margin: 8px 0 12px; }
+.storage-page .storage-field input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line, #d9d5cc); border-radius: 10px; background: transparent; color: inherit; font: inherit; }
+.storage-page .storage-folders { display: grid; gap: 0; margin: 4px 0 10px; padding: 0; list-style: none; }
+.storage-page .storage-folders li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line, #e5e1d8); }
+.storage-page .storage-folders li:last-child { border-bottom: 0; }
+.storage-page .storage-folders span { display: grid; gap: 2px; }
+.storage-page .storage-folders small { color: var(--muted, #777); font-size: 11px; }
+.storage-page .storage-folders strong { flex: 0 0 auto; font-size: 12px; font-weight: 500; color: var(--muted, #777); }

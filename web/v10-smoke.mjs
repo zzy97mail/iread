@@ -33,8 +33,8 @@ try {
 
   // 1) interface font: upload a real font, select it as 界面字体, it applies to the app shell.
   await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置' }).click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
+  await page.getByRole('button', { name: '字体管理' }).click();
+  await page.getByRole('heading', { name: '字体管理' }).waitFor();
   const defaultShell = await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily);
   assert.ok(!/iRead-/.test(defaultShell), 'shell uses system font by default');
   const fontPath = process.env.IREAD_TEST_FONT || (process.platform === 'win32'
@@ -49,20 +49,30 @@ try {
   await page.waitForTimeout(400);
   assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font applied to shell');
 
-  // 2) e-ink refresh interval setting persists.
-  await chooseCustomOption(page, '墨水屏刷新间隔', '每 4 页');
-  await page.waitForTimeout(300);
-  await page.reload();
-  await openShelf(page);
-  await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置' }).click();
-  assert.match(await page.getByRole('button', { name: '墨水屏刷新间隔', exact: true }).innerText(), /每 4 页/, 'e-ink refresh interval persists');
-  assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font survives reload');
+  // 2) e-ink refresh interval lives in the reader's More panel and persists.
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
-
-  // 3) reader: pick the rose swatch, highlight, verify the colored registry, then reload.
   await page.locator('.book-card').first().locator('.cover').click();
   await page.locator('.txt-reader').waitFor();
+  await revealReader(page);
+  let menu = page.locator('.reader-menu');
+  await menu.getByRole('tab', { name: '更多设置', exact: true }).click();
+  await page.getByLabel('墨水屏适配').check();
+  await chooseCustomOption(page, '墨水屏刷新间隔', '每 4 页', menu);
+  await menu.getByRole('button', { name: '完成', exact: true }).click();
+  await revealReader(page);
+  await page.getByRole('button', { name: '返回书架' }).click();
+  await page.reload();
+  await openShelf(page);
+  assert.match(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).fontFamily), /iRead-/, 'ui font survives reload');
+  await page.locator('.book-card').first().locator('.cover').click();
+  await page.locator('.txt-reader').waitFor();
+  await revealReader(page);
+  menu = page.locator('.reader-menu');
+  await menu.getByRole('tab', { name: '更多设置', exact: true }).click();
+  assert.match(await page.getByRole('button', { name: '墨水屏刷新间隔', exact: true }).innerText(), /每 4 页/, 'e-ink refresh interval persists');
+  await menu.getByRole('button', { name: '完成', exact: true }).click();
+
+  // 3) reader: pick the rose swatch, highlight, verify the colored registry, then reload.
   const selectText = async (needle, length) => page.locator('.txt-reader').evaluate((pre, [text, len]) => {
     const start = pre.textContent.indexOf(text);
     const range = document.createRange();

@@ -64,14 +64,33 @@ try {
     return (await res.json()).blobs.length;
   });
   assert.equal(await blobCount(), 3, 'three books uploaded');
+
+  // Removing only the local cache keeps the shelf entry and cloud blob.
+  await page.locator('.book-card').filter({ hasText: '标签测试二' }).first().click({ button: 'right' });
+  const localBookSheet = page.getByRole('dialog', { name: '书籍操作' });
+  await localBookSheet.getByRole('button', { name: /删除书籍/ }).click();
+  const localDelete = page.getByRole('dialog', { name: '删除书籍' });
+  await localDelete.getByRole('radio', { name: /仅删除本机缓存/ }).check();
+  await localDelete.getByRole('button', { name: '确认删除', exact: true }).click();
+  await page.getByText('已删除本机缓存，云端文件和其他设备不受影响', { exact: true }).waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await blobCount(), 3, 'local cache deletion keeps the cloud blob');
+  const localBook = page.locator('.book-card').filter({ hasText: '标签测试二' }).first();
+  await localBook.waitFor();
+  assert.equal(await localBook.getAttribute('data-source'), 'server', 'book remains on shelf as a cloud entry after local cache deletion');
+  await localBook.click({ button: 'right' });
+  await page.getByRole('dialog', { name: '书籍操作' }).getByRole('button', { name: /下载到本机/ }).waitFor();
+  await page.getByRole('dialog', { name: '书籍操作' }).getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('.book-card').filter({ hasText: '标签测试一' }).first().click({ button: 'right' });
   await bookSheet.getByRole('button', { name: /编辑书籍信息/ }).click();
   await dialog.waitFor();
   const deleted = page.waitForResponse(r => r.request().method() === 'DELETE' && r.url().includes('/api/blobs/') && r.ok());
-  await dialog.getByRole('button', { name: '彻底删除' }).click();
-  await page.locator('dialog.dialog-panel').getByRole('button', { name: '彻底删除', exact: true }).click();
+  await dialog.getByRole('button', { name: '删除书籍…' }).click();
+  const deleteSheet = page.getByRole('dialog', { name: '删除书籍' });
+  await deleteSheet.getByRole('radio', { name: /删除本机缓存和云端/ }).check();
+  await deleteSheet.getByRole('button', { name: '确认删除', exact: true }).click();
   await deleted;
-  await page.getByText('已彻底删除', { exact: true }).waitFor();
+  await page.getByText('已删除本机和云端文件，阅读记录已保留', { exact: true }).waitFor();
   await page.waitForFunction(() => !document.body.innerText.includes('标签测试一'));
   assert.equal(await blobCount(), 2, 'cloud blob deleted with the book');
   assert.equal(await page.locator('.app-shell').evaluate(el => getComputedStyle(el).userSelect), 'none', 'app chrome disables native text selection');

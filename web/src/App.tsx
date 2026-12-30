@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { liveQuery } from 'dexie';
-import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBook, deleteBookRecords, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, renameCollection, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
+import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
 import { ApiError, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
@@ -16,7 +16,8 @@ import { MARK_COLORS, markColor } from './lib/textAnchors';
 import { ensureFontReady, ensureFontsLoaded, fontFaceCss, fontStack, isCustomFontFamily } from './lib/fonts';
 import { Notes } from './Notes';
 import { extractBookMetadata, shrinkCover } from './lib/metadata';
-import { Settings } from './Settings';
+import { Settings, type SettingsSection } from './Settings';
+import { StorageSettings } from './StorageSettings';
 import { parseTxtChapters, chapterAt } from './lib/txt';
 import { Icon } from './Icon';
 import { useDataTools } from './DataTools';
@@ -28,7 +29,7 @@ import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
 
-type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'admin';
+type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'storage' | 'admin';
 const GUEST_FLAG = 'iread.guest';
 type ImportItem = { id: string; name: string; file: File; status: 'queued' | 'importing' | 'done' | 'error'; error?: string };
 type ShelfSort = 'recent' | 'added' | 'title' | 'author' | 'progress' | 'status';
@@ -63,6 +64,7 @@ export default function App() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [page, setPage] = useState<Page>('home');
   const [settingsReturn, setSettingsReturn] = useState<Page>('me');
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('preferences');
   const [books, setBooks] = useState<Book[]>([]);
   const [recordBooks, setRecordBooks] = useState<Book[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
@@ -83,8 +85,9 @@ export default function App() {
     savePageScroll();
     setPage(next);
   };
-  const openSettings = (from: Page) => {
+  const openSettings = (from: Page, section: SettingsSection = 'preferences') => {
     setSettingsReturn(from);
+    setSettingsSection(section);
     goPage('settings');
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
@@ -335,7 +338,7 @@ export default function App() {
     const result = await syncNow({ why: 'manual' });
     setToast(result.lastError ?? (result.running ? '正在同步' : '同步完成'));
   };
-  const activeNav = page === 'admin' ? 'me' : page === 'settings' ? settingsReturn : page;
+  const activeNav = page === 'admin' || page === 'storage' ? 'me' : page === 'settings' ? settingsReturn : page;
   const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
   return <div className={`app-shell theme-${settings.theme}`} style={uiStyle}>
     <header className="app-nav">
@@ -361,7 +364,7 @@ export default function App() {
     <main className="main-area">
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
       {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={book => void continueBook(book)}
-        onShelf={() => goPage('shelf')} onSetup={() => openSettings('home')} />}
+        onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} />}
       {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => {
         if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
         savePageScroll();
@@ -375,14 +378,18 @@ export default function App() {
         savePageScroll();
         setReading({ book, settings, anchor });
       }} />}
-      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats')} />}
-      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={() => openSettings('me')}
+      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats', 'goals')} />}
+      {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={(section) => openSettings('me', section)} onStorage={() => goPage('storage')}
         onAdmin={() => goPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
         notify={setToast} onDeleteAccount={() => void deleteCurrentAccount()} />}
       {page === 'settings' && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage(settingsReturn)}><Icon name="back" size={16} />{settingsReturn === 'me' ? '返回我的' : settingsReturn === 'home' ? '返回阅读' : settingsReturn === 'stats' ? '返回统计' : '返回'}</button></div>
-        <Settings settings={settings} fonts={fonts} onSave={applySettingsPatch}
+        <Settings section={settingsSection} settings={settings} fonts={fonts} onSave={applySettingsPatch}
           onFontsChanged={async () => { try { setFonts(await ensureFontsLoaded()); } catch { setToast('无法读取字体'); } }} notify={setToast} />
+      </>}
+      {page === 'storage' && <>
+        <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
+        <StorageSettings isAdmin={!!user?.isAdmin} notify={setToast} />
       </>}
       {page === 'admin' && user && user.isAdmin && !offline && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
@@ -588,6 +595,38 @@ function CategoryPicker({ collections, books, selectedId, bookTitle, onClose, on
   </div>;
 }
 
+function DeleteBookSheet({ book, offline, onClose, onConfirm }: {
+  book: Book; offline: boolean; onClose: () => void; onConfirm: (mode: 'local' | 'all', keepRecords: boolean) => void;
+}) {
+  const local = book.source === 'local';
+  const cloud = !!book.blobId;
+  const localDisabled = !local || !cloud;
+  const allDisabled = cloud && offline;
+  const [mode, setMode] = useState<'local' | 'all'>(local && cloud && !allDisabled ? 'local' : 'all');
+  const [keepRecords, setKeepRecords] = useState(true);
+  return <Sheet title="删除书籍" onClose={onClose}>
+    <p className="sheet-book-name">《{book.title}》</p>
+    <p className="muted delete-scope-hint">请选择删除范围。仅删除本机缓存不会影响其他设备和云端文件。</p>
+    <fieldset className="delete-scope">
+      <legend>删除范围</legend>
+      <label className={localDisabled ? 'is-disabled' : ''}>
+        <input type="radio" name={`delete-scope-${book.id}`} checked={mode === 'local'} disabled={localDisabled} onChange={() => setMode('local')} />
+        <span><strong>仅删除本机缓存</strong><small>{!local ? '本机没有缓存' : !cloud ? '这本书没有云端副本，不能只删除本机文件' : '保留书架、云端文件、进度和笔记，可重新下载'}</small></span>
+      </label>
+      <label className={allDisabled ? 'is-disabled' : ''}>
+        <input type="radio" name={`delete-scope-${book.id}`} checked={mode === 'all'} disabled={allDisabled} onChange={() => setMode('all')} />
+        <span><strong>删除本机缓存和云端</strong><small>{cloud ? (offline ? '离线时不可用，请联网后重试' : '移除本机和云端的书籍文件，并同步到所有设备') : '删除本机唯一副本'}</small></span>
+      </label>
+    </fieldset>
+    {mode === 'all' && <label className="delete-keep-records"><input type="checkbox" checked={keepRecords} onChange={event => setKeepRecords(event.target.checked)} /><span>保留阅读记录（进度、笔记、书签和统计）</span></label>}
+    {mode === 'local' && <p className="muted font-hint">阅读进度、笔记、书签和统计始终保留。</p>}
+    <div className="delete-scope-actions">
+      <button type="button" className="secondary" onClick={onClose}>取消</button>
+      <button type="button" className="primary danger" disabled={mode === 'local' ? localDisabled : allDisabled} onClick={() => onConfirm(mode, keepRecords)}>确认删除</button>
+    </div>
+  </Sheet>;
+}
+
 function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offline, importItems, onRetryImports, onDismissImports }: {
   books: Book[]; bookInfoSource: ReaderSettings['bookInfoSource']; onImport: (files: File[]) => void; onOpen: (book: Book) => void;
   reload: () => Promise<void>; notify: (message: string) => void; offline: boolean;
@@ -619,6 +658,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
   const [dragging, setDragging] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [cardMenu, setCardMenu] = useState<Book | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Book | null>(null);
   const [categoryMenu, setCategoryMenu] = useState<Collection | null>(null);
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [movingBook, setMovingBook] = useState<Book | null>(null);
@@ -855,29 +895,28 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
     } catch (error) { notify(error instanceof Error ? error.message : '下载失败，请重试'); }
     finally { setBusy(''); }
   };
-  const remove = async (book: Book) => {
-    const choice = await confirmDialogChoice({
-      title: '删除书籍',
-      message: `《${book.title}》会从所有设备的书架移除，本机副本也会删除，云端书籍文件不会删除。`,
-      confirmText: '删除',
-      danger: true,
-      checkbox: { label: '保留阅读记录（阅读进度、笔记、书签和阅读统计）', checked: true },
-    });
-    if (!choice.confirmed) return;
-    await deleteBook(book.id);
-    if (!choice.checked) await deleteBookRecords(book.id);
-    await reload();
-    notify(choice.checked ? '已删除书籍，阅读记录已保留' : '已删除书籍，阅读记录已清除');
+  const remove = (book: Book) => {
+    setCardMenu(null);
+    setDeleteTarget(book);
   };
-  const purge = async (book: Book) => {
-    const choice = await confirmDialogChoice({
-      title: '彻底删除书籍',
-      message: `《${book.title}》的云端书籍文件会永久删除，无法恢复。`,
-      confirmText: '彻底删除',
-      danger: true,
-      checkbox: { label: '保留阅读记录（阅读进度、笔记、书签和阅读统计）', checked: false },
-    });
-    if (!choice.confirmed) return;
+  const purge = (book: Book) => {
+    setEditing(null);
+    setDeleteTarget(book);
+  };
+  const confirmDelete = async (mode: 'local' | 'all', keepRecords: boolean) => {
+    const book = deleteTarget;
+    if (!book) return;
+    if (mode === 'local') {
+      if (book.source !== 'local' || !book.blobId) {
+        notify(book.blobId ? '本机没有可删除的缓存' : '这本书没有云端副本，不能只删除本机缓存');
+        return;
+      }
+      await removeLocalBookFile(book.id);
+      setDeleteTarget(null);
+      await reload();
+      notify('已删除本机缓存，云端文件和其他设备不受影响');
+      return;
+    }
     if (book.blobId) {
       if (offline) return notify('离线时无法删除云端文件，请联网后重试');
       try {
@@ -886,10 +925,11 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
         return notify(error instanceof Error ? `云端文件删除失败：${error.message}` : '云端文件删除失败');
       }
     }
-    await purgeBook(book.id, choice.checked);
+    await purgeBook(book.id, keepRecords);
     setEditing(null);
+    setDeleteTarget(null);
     await reload();
-    notify(choice.checked ? '已彻底删除云端文件，阅读记录已保留' : '已彻底删除');
+    notify(keepRecords ? '已删除本机和云端文件，阅读记录已保留' : '已删除本机和云端文件');
   };
   const pickFolder = () => {
     const input = document.createElement('input');
@@ -942,7 +982,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
   ];
   const renderBookCard = (book: Book) => {
     const remote = book.source === 'server';
-    return <article className="book-card" key={book.id} data-format={book.format} data-book-id={book.id}
+    return <article className="book-card" key={book.id} data-format={book.format} data-book-id={book.id} data-source={book.source ?? 'local'}
       onPointerDown={event => beginLongPress(book, event)}
       onPointerMove={moveLongPress}
       onPointerUp={clearLongPress}
@@ -1094,7 +1134,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
           try { await setBookCollection(editing.book.id, id); setEditing({ ...editing, book: { ...editing.book, collectionId: id } }); await reload(); }
           catch { notify('无法保存分类'); }
         }} />
-        <button type="button" className="danger-link" onClick={() => void purge(editing.book)}>彻底删除</button>
+        <button type="button" className="danger-link" onClick={() => purge(editing.book)}>删除书籍…</button>
       </div>
     </div>}
     {cardMenu && <Sheet title="书籍操作" onClose={() => setCardMenu(null)}>
@@ -1119,12 +1159,13 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
             onSelect: () => { void setBookStatus(cardMenu.id, cardMenu.status === 'finished' ? 'reading' : 'finished').then(reload); },
           },
           {
-            label: '删除书籍', hint: '本机副本删除，可选择保留阅读记录', icon: <Icon name="trash" size={18} />, danger: true,
+            label: '删除书籍', hint: '选择仅删本机缓存，或同时删除云端', icon: <Icon name="trash" size={18} />, danger: true,
             onSelect: () => void remove(cardMenu),
           },
         ],
       }]} />
     </Sheet>}
+    {deleteTarget && <DeleteBookSheet book={deleteTarget} offline={offline} onClose={() => setDeleteTarget(null)} onConfirm={(mode, keepRecords) => void confirmDelete(mode, keepRecords)} />}
     {categoryMenu && <Sheet title="分类操作" onClose={() => setCategoryMenu(null)}>
       <p className="sheet-book-name">{categoryMenu.name}</p>
       <SheetSectionList onClose={() => setCategoryMenu(null)} sections={[{
@@ -1261,9 +1302,9 @@ function DeviceSessionsSheet({ onClose, notify }: { onClose: () => void; notify:
   </Sheet>;
 }
 
-function Account({ user, guest, offline, books, syncState, onSync, onSettings, onAdmin, onChangePassword, onSignOut, onLogin, notify, onDeleteAccount }: {
+function Account({ user, guest, offline, books, syncState, onSync, onSettings, onStorage, onAdmin, onChangePassword, onSignOut, onLogin, notify, onDeleteAccount }: {
   user: UserInfo | null; guest: boolean; offline: boolean; books: Book[]; syncState: SyncState; onSync: () => void;
-  onSettings: () => void; onAdmin: () => void; onChangePassword: () => void; onSignOut: () => void; onLogin: () => void;
+  onSettings: (section: SettingsSection) => void; onStorage: () => void; onAdmin: () => void; onChangePassword: () => void; onSignOut: () => void; onLogin: () => void;
   notify: (message: string) => void; onDeleteAccount: () => void;
 }) {
   const [panel, setPanel] = useState<AccountPanel>(null);
@@ -1320,11 +1361,30 @@ function Account({ user, guest, offline, books, syncState, onSync, onSettings, o
       </div>
     </> : null}
 
-    <h2 className="section-label">设置与数据</h2>
+    <h2 className="section-label">阅读</h2>
     <div className="account-list">
-      <button type="button" className="account-row" aria-label="阅读设置" onClick={onSettings}>
+      <button type="button" className="account-row" aria-label="阅读目标" onClick={() => onSettings('goals')}>
+        <span className="row-icon"><Icon name="target" size={18} /></span>
+        <span className="row-text"><strong>阅读目标</strong><small>每日分钟、每周天数和每年读完书籍</small></span>
+        <span className="chevron"><Icon name="chevron" size={18} /></span>
+      </button>
+      <button type="button" className="account-row" aria-label="阅读偏好" onClick={() => onSettings('preferences')}>
         <span className="row-icon"><Icon name="settings" size={18} /></span>
-        <span className="row-text"><strong>阅读设置</strong><small>主题、字体、排版与墨水屏</small></span>
+        <span className="row-text"><strong>阅读偏好</strong><small>书名来源与阅读计时</small></span>
+        <span className="chevron"><Icon name="chevron" size={18} /></span>
+      </button>
+      <button type="button" className="account-row" aria-label="字体管理" onClick={() => onSettings('fonts')}>
+        <span className="row-icon"><Icon name="book" size={18} /></span>
+        <span className="row-text"><strong>字体管理</strong><small>界面字体、导入与删除自定义字体</small></span>
+        <span className="chevron"><Icon name="chevron" size={18} /></span>
+      </button>
+    </div>
+
+    <h2 className="section-label">数据</h2>
+    <div className="account-list">
+      <button type="button" className="account-row" aria-label="存储与缓存" onClick={onStorage}>
+        <span className="row-icon"><Icon name="storage" size={18} /></span>
+        <span className="row-text"><strong>存储与缓存</strong><small>查看按用户分类的数据目录和占用</small></span>
         <span className="chevron"><Icon name="chevron" size={18} /></span>
       </button>
       <button type="button" className="account-row" aria-label="数据与备份" onClick={() => setPanel('data')}>
@@ -1748,6 +1808,15 @@ const READER_THEMES: [ReaderSettings['theme'], string][] = [
   ['paper', '纸张'], ['sepia', '暖棕'], ['night', '夜间'], ['oled', '纯黑'], ['eink', '墨水屏'],
 ];
 
+function formatDuration(seconds: number): string {
+  const minutes = Math.max(0, Math.round(seconds / 60));
+  if (minutes < 1) return '不到 1 分钟';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours > 0) return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  return `${minutes} 分钟`;
+}
+
 function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   book: Book; settings: ReaderSettings; fonts: FontEntry[]; onClose: () => void; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator };
   onSettings: (patch: Partial<ReaderSettings>) => void;
@@ -1769,6 +1838,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [timeEstimate, setTimeEstimate] = useState<{ read: number; remaining: number | null } | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [noteText, setNoteText] = useState('');
   const [footnotePopup, setFootnotePopup] = useState<{ marker: string; text: string; x: number; y: number } | null>(null);
@@ -1931,6 +2001,30 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   };
   const clock = useReadingClock(book.id, ready && !panel && !speaking, settings.idleTimeout, () => scanned.current);
   const { interact } = clock;
+  useEffect(() => {
+    if (!ready || panel !== 'progress') return;
+    let cancelled = false;
+    void (async () => {
+      try { await clock.finish(); } catch { /* the estimate can still use the saved sessions */ }
+      const sessions = await db.sessions.where('bookId').equals(book.id).toArray();
+      if (cancelled) return;
+      let read = 0, chars = 0, charsSeconds = 0;
+      for (const session of sessions) {
+        if (session.deleted) continue;
+        read += session.activeSeconds || 0;
+        if (session.chars && session.chars > 0 && session.activeSeconds > 0) {
+          chars += session.chars;
+          charsSeconds += session.activeSeconds;
+        }
+      }
+      let remaining: number | null = null;
+      if (progress >= 0.995) remaining = 0;
+      else if (book.totalChars && charsSeconds > 0) remaining = ((1 - progress) * book.totalChars) / (chars / charsSeconds);
+      else if (progress > 0 && read > 0) remaining = read * (1 - progress) / progress;
+      setTimeEstimate({ read, remaining });
+    })();
+    return () => { cancelled = true; };
+  }, [ready, panel, book.id, book.totalChars, progress]);
   const changeQuote = (value: SelectionQuote | null) => {
     selection.current = value;
     setQuote(value);
@@ -2837,6 +2931,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
               <BigRange label="阅读进度" value={Math.round(progress * 100)} min={0} max={100} step={1} valueText={`${Math.round(progress * 100)}%`} onChange={value => void seekTo(value)} />
               <div className="reader-progress-labels"><span>开头</span><span>结尾</span></div>
               <p className="reader-hint">拖动后可跳转到全书相应位置。</p>
+              <div className="reader-time-estimate" role="group" aria-label="阅读时间估计">
+                <div><span>已读</span><strong>{timeEstimate ? formatDuration(timeEstimate.read) : '计算中…'}</strong></div>
+                <div><span>预计还需</span><strong>{!timeEstimate ? '计算中…' : timeEstimate.remaining == null ? '继续阅读后估算' : timeEstimate.remaining <= 0 ? '即将读完' : formatDuration(timeEstimate.remaining)}</strong></div>
+                <small>按当前进度和阅读速度估算</small>
+              </div>
             </div>}
             {panel === 'display' && <div className="reader-tab-content">
               <label className="reader-control"><span>亮度</span><BigRange label="阅读亮度" value={settings.brightness} min={40} max={100} valueText={`${settings.brightness}%`} onChange={value => onSettings({ brightness: value })} /></label>

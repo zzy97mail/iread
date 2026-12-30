@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,6 +43,8 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r)
+	s.storageMu.RLock()
+	defer s.storageMu.RUnlock()
 	var req struct {
 		DeviceID string       `json:"deviceId"`
 		Changes  []SyncChange `json:"changes"`
@@ -71,9 +74,17 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		}
 		valid = append(valid, c)
 	}
+	lock := s.userContentLock(u.ID)
+	lock.Lock()
+	defer lock.Unlock()
 	applied, stale, seqs, err := s.store.setItemsTx(u.ID, valid)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "同步失败")
+		return
+	}
+	if err := s.persistUser(u.ID); err != nil {
+		log.Printf("persist user %d after sync failed: %v", u.ID, err)
+		writeErr(w, http.StatusInternalServerError, "io_error", "保存用户数据失败")
 		return
 	}
 	rejected = append(rejected, stale...)

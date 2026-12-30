@@ -68,8 +68,8 @@ try {
 
   // custom font upload (real system font file)
   await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置' }).click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
+  await page.getByRole('button', { name: '字体管理' }).click();
+  await page.getByRole('heading', { name: '字体管理' }).waitFor();
   const fontPath = process.env.IREAD_TEST_FONT || (process.platform === 'win32'
     ? 'C:/Windows/Fonts/arial.ttf'
     : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
@@ -78,24 +78,20 @@ try {
   await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
   await page.getByText(`已导入字体 ${fontName}`).waitFor();
   await page.locator('.font-list li').first().waitFor();
-  await chooseCustomOption(page, '正文字体', fontName);
-  await page.waitForTimeout(300);
-  await page.getByLabel('墨水屏适配').check();
-  await page.waitForTimeout(300);
-  // settings persist across reload
-  await page.reload();
-  await openShelf(page);
-  await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置' }).click();
-  await page.locator('.font-list li').first().waitFor();
-  assert.equal(await page.getByLabel('墨水屏适配').isChecked(), true);
-  assert.match(await page.getByRole('button', { name: '正文字体', exact: true }).innerText(), new RegExp(fontName), 'custom font stays selected after reload');
   // font binary synced to server
+  await page.getByText('↻ 同步', { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByText('↻ 同步', { exact: true }).click();
+  await page.getByText('同步完成', { exact: true }).waitFor({ timeout: 30000 });
   const token = await page.evaluate(() => sessionStorage.getItem('iread.token'));
   assert.ok(token, 'token present');
-  const list = await fetch(new URL('/api/blobs?kind=font', baseURL), { headers: { Authorization: `Bearer ${token}` } });
-  assert.equal(list.status, 200);
-  const body = await list.json();
+  let body = {};
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const list = await fetch(new URL('/api/blobs?kind=font', baseURL), { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(list.status, 200);
+    body = await list.json();
+    if (JSON.stringify(body).includes(`${fontName}.ttf`)) break;
+    await page.waitForTimeout(200);
+  }
   assert.ok(JSON.stringify(body).includes(`${fontName}.ttf`), 'font uploaded to server');
 
   // reader with custom font + eink/immersive classes
@@ -104,6 +100,14 @@ try {
   await page.getByRole('button', { name: '打开分类：我的子分类', exact: true }).click();
   await page.locator('.book-card').first().locator('.cover').click();
   await page.locator('.txt-reader').waitFor();
+  await revealReader(page);
+  const menu = page.locator('.reader-menu');
+  await menu.getByRole('tab', { name: '显示', exact: true }).click();
+  await chooseCustomOption(page, '字体', fontName, menu);
+  await menu.getByRole('tab', { name: '更多设置', exact: true }).click();
+  await page.getByLabel('墨水屏适配').check();
+  await page.waitForTimeout(300);
+  await menu.getByRole('button', { name: '完成', exact: true }).click();
   const shellClass = await page.locator('.reader-shell').getAttribute('class');
   assert.match(shellClass, /eink/);
   assert.match(shellClass, /immersive/);

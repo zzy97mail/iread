@@ -38,9 +38,9 @@ try {
 
   // An offline edit is visible as pending; recovery pushes it and resumes sync.
   await context.setOffline(true);
-  await page.getByRole('button', { name: '阅读设置', exact: true }).click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
-  await chooseCustomOption(page, '主题', '暖棕');
+  await page.getByRole('button', { name: '阅读偏好', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读偏好' }).waitFor();
+  await chooseCustomOption(page, '书籍名称来源', '文件名');
   await page.getByRole('button', { name: '返回我的', exact: true }).click();
   await page.getByRole('heading', { name: '我的' }).waitFor();
   await page.getByText(/待同步 [1-9]\d* 条/).waitFor({ timeout: 15000 });

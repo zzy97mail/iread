@@ -20,14 +20,17 @@ import (
 var embeddedWeb embed.FS
 
 type Server struct {
-	uploadLocks [64]sync.Mutex
-	loginMu     sync.Mutex
-	loginTries  map[string]*loginAttempt
-	cfg         *Config
-	store       *Store
-	blobs       BlobBackend
-	webFS       fs.FS
-	mux         *http.ServeMux
+	uploadLocks  [64]sync.Mutex
+	loginMu      sync.Mutex
+	loginTries   map[string]*loginAttempt
+	cfg          *Config
+	store        *Store
+	files        *UserFolders
+	contentLocks [64]sync.Mutex
+	storageMu    sync.RWMutex
+	blobs        BlobBackend
+	webFS        fs.FS
+	mux          *http.ServeMux
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -59,6 +62,7 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/blobs", s.requireAuth(s.handleBlobs))
 	m.HandleFunc("/api/blobs/", s.requireAuth(s.handleBlobByID))
 	m.HandleFunc("/api/settings", s.requireAuth(s.handleClientSettings))
+	m.HandleFunc("/api/me/storage", s.requireAuth(s.handleMyStorage))
 	m.HandleFunc("/api/admin/stats", s.requireAdmin(s.handleAdminStats))
 	m.HandleFunc("/api/admin/users", s.requireAdmin(s.handleAdminUsers))
 	m.HandleFunc("/api/admin/users/", s.requireAdmin(s.handleAdminUserByID))
@@ -175,16 +179,33 @@ func (s *Server) init() error {
 	if err := os.MkdirAll(s.cfg.DataDir, 0o755); err != nil {
 		return err
 	}
+	if err := s.migrateLegacyData(); err != nil {
+		return err
+	}
 	st, err := openDB(s.cfg.DBPath)
 	if err != nil {
 		return err
 	}
 	s.store = st
+	userRoot := filepath.Join(s.cfg.DataDir, "users")
+	if configured := st.getSetting("user_data_dir", ""); configured != "" {
+		userRoot = configured
+	}
+	s.files = NewUserFolders(userRoot)
+	if err := os.MkdirAll(userRoot, 0o755); err != nil {
+		return err
+	}
+	if s.cfg.StorageBackend == "" || strings.EqualFold(s.cfg.StorageBackend, "local") {
+		s.cfg.StorageLocalDir = userRoot
+	}
 	be, err := newBlobBackend(s.cfg, st)
 	if err != nil {
 		return err
 	}
 	s.blobs = be
+	if err := s.loadUserContent(); err != nil {
+		return err
+	}
 	if v := st.getSetting("allow_register", boolStr(s.cfg.AllowRegister)); v != "" {
 		s.cfg.AllowRegister = v == "true"
 	}
@@ -214,6 +235,8 @@ func (s *Server) compactSyncHistory() {
 	if s.cfg == nil || s.cfg.SyncRetentionDays <= 0 {
 		return
 	}
+	s.storageMu.RLock()
+	defer s.storageMu.RUnlock()
 	marker, removed, err := s.store.compactChanges(s.cfg.SyncRetentionDays)
 	if err != nil {
 		log.Printf("sync history compaction failed: %v", err)
@@ -221,6 +244,9 @@ func (s *Server) compactSyncHistory() {
 	}
 	if removed > 0 {
 		log.Printf("sync history compacted through seq %d (%d changes removed)", marker, removed)
+		if err := s.persistAllUsers(); err != nil {
+			log.Printf("persist compacted user files failed: %v", err)
+		}
 	}
 }
 

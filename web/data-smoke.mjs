@@ -42,8 +42,9 @@ try {
   await a.getByRole('button', { name: '返回书架' }).click();
   await openShelf(a);
   await a.getByRole('button', { name: '我的', exact: true }).click();
-  await a.getByRole('button', { name: '阅读设置' }).click();
-  await chooseCustomOption(a, '主题', '暖棕');
+  await a.getByRole('button', { name: '阅读偏好' }).click();
+  await a.getByRole('heading', { name: '阅读偏好' }).waitFor();
+  await chooseCustomOption(a, '书籍名称来源', '文件名');
   await a.getByRole('button', { name: '我的', exact: true }).click();
   await a.getByRole('button', { name: '数据与备份' }).click();
   const [download] = await Promise.all([
@@ -74,9 +75,9 @@ try {
   await b.locator('.note-item').first().waitFor();
   assert.ok((await b.locator('.note-item blockquote').first().innerText()).includes('备份恢复测试'));
   await b.getByRole('button', { name: '我的', exact: true }).click();
-  await b.getByRole('button', { name: '阅读设置' }).click();
-  await b.getByRole('heading', { name: '阅读设置' }).waitFor();
-  assert.match(await b.getByRole('button', { name: '主题', exact: true }).innerText(), /暖棕/, 'settings restored from backup');
+  await b.getByRole('button', { name: '阅读偏好' }).click();
+  await b.getByRole('heading', { name: '阅读偏好' }).waitFor();
+  assert.match(await b.getByRole('button', { name: '书籍名称来源', exact: true }).innerText(), /文件名/, 'settings restored from backup');
   await ctxB.close();
 
   const userC = `data-c-${Date.now()}`;

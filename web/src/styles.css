@@ -1166,3 +1166,16 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 .footnote-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; color: var(--text-2); font-size: 12px; }
 .footnote-popover-head button { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--text-2); font-size: 18px; }
 .footnote-popover-text { color: var(--text); font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.delete-scope-hint { margin: 4px 0 10px; font-size: 12px; }
+.delete-scope { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; border: 0; }
+.delete-scope legend { margin-bottom: 7px; font-size: 12px; color: var(--muted); }
+.delete-scope label { display: flex; align-items: flex-start; gap: 9px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.delete-scope label.is-disabled { opacity: .48; cursor: not-allowed; }
+.delete-scope input { margin-top: 3px; accent-color: var(--accent); }
+.delete-scope span { display: grid; gap: 3px; min-width: 0; }
+.delete-scope small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.delete-keep-records { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 10px; font-size: 12px; }
+.delete-keep-records input { margin-top: 2px; accent-color: var(--accent); }
+.delete-scope-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.delete-scope-actions .primary.danger { background: var(--danger); color: #fff; }

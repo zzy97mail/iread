@@ -58,3 +58,20 @@ export async function openShelf(page) {
   await page.getByRole('button', { name: '我的书架', exact: true }).first().click();
   await heading.waitFor();
 }
+
+/** Change the global reading theme through the reader's display menu (its only quick entry after v0.18). */
+export async function setReaderTheme(page, theme) {
+  if (!(await page.locator('.reader-shell').isVisible().catch(() => false))) {
+    if (!(await page.getByRole('heading', { name: '我的书架' }).isVisible().catch(() => false))) await openShelf(page);
+    const textCover = page.locator('.book-card[data-format="txt"] .cover').first();
+    if (await textCover.count()) await textCover.click();
+    else await page.locator('.book-card .cover').first().click();
+    await page.locator('.reader-shell').waitFor();
+  }
+  await revealReader(page);
+  const menu = page.locator('.reader-menu');
+  await menu.getByRole('tab', { name: '显示', exact: true }).click();
+  await menu.getByRole('button', { name: `主题：${theme}`, exact: true }).click();
+  await page.getByRole('button', { name: '返回书架' }).click();
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
+}

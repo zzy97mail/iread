@@ -20,7 +20,7 @@ try {
 
   // Set the three goals from the Reading settings page.
   await page.locator('.reading-goals-setup').click();
-  await page.getByRole('heading', { name: '阅读设置' }).waitFor();
+  await page.getByRole('heading', { name: '阅读目标' }).waitFor();
   await page.locator('input[aria-label="每日阅读分钟"]').fill('15');
   await page.waitForTimeout(120);
   await page.locator('input[aria-label="每周阅读天数"]').fill('3');

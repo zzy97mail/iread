@@ -13,7 +13,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB // accounts/auth only
+	data *sql.DB // rebuildable in-memory content index
 }
 
 func openDB(path string) (*Store, error) {
@@ -26,12 +27,65 @@ func openDB(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
+	data, err := openContentIndex()
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
+	s := &Store{db: db, data: data}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		data.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+func openContentIndex() (*sql.DB, error) {
+	data, err := sql.Open("sqlite", fmt.Sprintf("file:content-%d?mode=memory&cache=shared", time.Now().UnixNano()))
+	if err != nil {
+		return nil, err
+	}
+	data.SetMaxOpenConns(1)
+	const schema = `
+CREATE TABLE IF NOT EXISTS items (
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  id TEXT NOT NULL,
+  hlc TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL DEFAULT '{}',
+  server_seq INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, kind, id)
+);
+CREATE TABLE IF NOT EXISTS changes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  id TEXT NOT NULL,
+  hlc TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_changes_user_seq ON changes(user_id, seq);
+CREATE TABLE IF NOT EXISTS blobs (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'book',
+  created_at INTEGER NOT NULL,
+  UNIQUE(user_id, sha256)
+);
+`
+	if _, err := data.Exec(schema); err != nil {
+		data.Close()
+		return nil, err
+	}
+	return data, nil
 }
 
 func (s *Store) migrate() error {
@@ -57,38 +111,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS items (
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  id TEXT NOT NULL,
-  hlc TEXT NOT NULL,
-  deleted INTEGER NOT NULL DEFAULT 0,
-  data TEXT NOT NULL DEFAULT '{}',
-  server_seq INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, kind, id)
-);
-CREATE TABLE IF NOT EXISTS changes (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  id TEXT NOT NULL,
-  hlc TEXT NOT NULL,
-  deleted INTEGER NOT NULL DEFAULT 0,
-  data TEXT NOT NULL DEFAULT '{}',
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_changes_user_seq ON changes(user_id, seq);
-CREATE TABLE IF NOT EXISTS blobs (
-  id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  sha256 TEXT NOT NULL,
-  size INTEGER NOT NULL,
-  name TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'book',
-  created_at INTEGER NOT NULL,
-  UNIQUE(user_id, sha256)
 );
 CREATE TABLE IF NOT EXISTS devices (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -148,7 +170,7 @@ func (s *Store) userQuotaBytes(uid int64) int64 {
 
 func (s *Store) userUsedBytes(uid int64) int64 {
 	var used sql.NullInt64
-	_ = s.db.QueryRow(`SELECT SUM(size) FROM blobs WHERE user_id=?`, uid).Scan(&used)
+	_ = s.data.QueryRow(`SELECT SUM(size) FROM blobs WHERE user_id=?`, uid).Scan(&used)
 	return used.Int64
 }
 
@@ -188,7 +210,7 @@ type DeviceRow struct {
 }
 
 func (s *Store) setItemsTx(userID int64, changes []SyncChange) (applied []SyncChange, rejected []RejectedChange, seqs map[string]int64, err error) {
-	tx, err := s.db.Begin()
+	tx, err := s.data.Begin()
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -252,7 +274,7 @@ func (s *Store) pullChanges(userID int64, since int64, limit int) ([]SyncChange,
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := s.db.Query(`SELECT seq, kind, id, hlc, deleted, data, updated_at FROM changes WHERE user_id=? AND seq>? ORDER BY seq ASC LIMIT ?`, userID, since, limit)
+	rows, err := s.data.Query(`SELECT seq, kind, id, hlc, deleted, data, updated_at FROM changes WHERE user_id=? AND seq>? ORDER BY seq ASC LIMIT ?`, userID, since, limit)
 	if err != nil {
 		return nil, since, err
 	}
@@ -275,8 +297,8 @@ func (s *Store) pullChanges(userID int64, since int64, limit int) ([]SyncChange,
 
 func (s *Store) maxSeq() int64 {
 	var seq sql.NullInt64
-	if err := s.db.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name='changes'`).Scan(&seq); err != nil {
-		_ = s.db.QueryRow(`SELECT MAX(seq) FROM changes`).Scan(&seq)
+	if err := s.data.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name='changes'`).Scan(&seq); err != nil {
+		_ = s.data.QueryRow(`SELECT MAX(seq) FROM changes`).Scan(&seq)
 	}
 	return seq.Int64
 }
@@ -295,7 +317,7 @@ func (s *Store) compactChanges(retentionDays int64) (int64, int64, error) {
 		return current, 0, nil
 	}
 	cutoff := time.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).UnixMilli()
-	tx, err := s.db.Begin()
+	tx, err := s.data.Begin()
 	if err != nil {
 		return current, 0, err
 	}
@@ -311,11 +333,10 @@ func (s *Store) compactChanges(retentionDays int64) (int64, int64, error) {
 	if err != nil {
 		return current, 0, err
 	}
-	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		"sync_compacted_seq", strconv.FormatInt(cutoffSeq, 10)); err != nil {
+	if err := tx.Commit(); err != nil {
 		return current, 0, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.setSetting("sync_compacted_seq", strconv.FormatInt(cutoffSeq, 10)); err != nil {
 		return current, 0, err
 	}
 	removed, _ := result.RowsAffected()
@@ -326,7 +347,7 @@ func (s *Store) snapshotItems(userID int64, afterKind, afterID string, limit int
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	rows, err := s.db.Query(`SELECT kind,id,hlc,deleted,data,server_seq,updated_at FROM items
+	rows, err := s.data.Query(`SELECT kind,id,hlc,deleted,data,server_seq,updated_at FROM items
 		WHERE user_id=? AND (kind > ? OR (kind = ? AND id > ?))
 		ORDER BY kind, id LIMIT ?`, userID, afterKind, afterKind, afterID, limit+1)
 	if err != nil {

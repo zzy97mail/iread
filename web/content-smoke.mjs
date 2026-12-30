@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
-import { openShelf, chooseCustomOption, launchBrowser, revealReader } from './test-browser.mjs';
+import { openShelf, launchBrowser, revealReader, setReaderTheme } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -111,11 +111,9 @@ try {
   assert.match(reportText, /年度书单/);
 
   // Night and OLED themes re-color the app shell, not just the reader.
-  await page.getByRole('button', { name: '我的', exact: true }).click();
-  await page.getByRole('button', { name: '阅读设置', exact: true }).click();
-  await chooseCustomOption(page, '主题', '夜间');
+  await setReaderTheme(page, '夜间');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.app-shell')).backgroundColor === 'rgb(18, 18, 18)');
-  await chooseCustomOption(page, '主题', '纯黑');
+  await setReaderTheme(page, '纯黑');
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.app-shell')).backgroundColor === 'rgb(0, 0, 0)');
 
   assert.deepEqual(errors, [], 'no page errors');
