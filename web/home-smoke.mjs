@@ -52,10 +52,11 @@ try {
   assert.ok(firstCover && firstCover.x >= 12, 'first home cover is inset from the screen edge');
   await page.locator('.home-book-card').first().click();
   await page.locator('.txt-reader').waitFor();
-  await page.waitForTimeout(250);
-  await revealReader(page);
-  await page.getByRole('button', { name: '返回书架' }).click();
+  await page.waitForFunction(() => !!history.state?.ireadBackGuard);
+  await page.evaluate(() => history.back());
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: '阅读', exact: true }).waitFor();
+  await page.waitForFunction(() => !history.state?.ireadBackGuard);
 
   // Add a qualifying session for today, then verify daily goal and calendar markers.
   const bookId = await page.evaluate(async () => {
@@ -100,6 +101,39 @@ try {
   await page.getByRole('heading', { name: '阅读', exact: true }).waitFor();
   await page.waitForTimeout(200);
   assert.match(await page.locator('.reading-goal-row').filter({ hasText: '今年读完' }).innerText(), /1 本 \/ 2 本/);
+
+  // This year's finished books card sits at the bottom of Home.
+  const finishedCard = page.locator('.home-finished');
+  await finishedCard.waitFor();
+  assert.match(await finishedCard.locator('.home-finished-count').innerText(), /1\s*\/\s*2/);
+  assert.equal(await finishedCard.locator('.home-finished-book').count(), 1, 'finished cover is shown');
+  assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /15 分钟/, 'year reading time is shown');
+  assert.match(await finishedCard.locator('.home-finished-stats').innerText(), /1000 字/, 'year characters are shown');
+
+  // The finished card's title/expand control opens the annual report.
+  await page.getByRole('button', { name: '查看今年阅读报告', exact: true }).click();
+  await page.getByRole('heading', { name: /年度阅读报告/ }).waitFor();
+  await page.getByRole('button', { name: '返回统计', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读统计' }).waitFor();
+  await page.getByRole('button', { name: '阅读首页', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读', exact: true }).waitFor();
+
+  // Browser back closes overlays/subpages, then returns from My to Home; Home has no guard so the next back can background the app.
+  await page.getByRole('button', { name: '我的', exact: true }).click();
+  await page.getByRole('heading', { name: '我的' }).waitFor();
+  await page.waitForFunction(() => !!history.state?.ireadBackGuard);
+  await page.getByRole('button', { name: '阅读目标', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读目标' }).waitFor();
+  await page.evaluate(() => history.back());
+  await page.getByRole('heading', { name: '我的' }).waitFor();
+  await page.getByRole('button', { name: '数据与备份', exact: true }).click();
+  await page.getByRole('dialog', { name: '数据与备份' }).waitFor();
+  await page.evaluate(() => history.back());
+  await page.getByRole('dialog', { name: '数据与备份' }).waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: '我的' }).waitFor();
+  await page.evaluate(() => history.back());
+  await page.getByRole('heading', { name: '阅读', exact: true }).waitFor();
+  await page.waitForFunction(() => !history.state?.ireadBackGuard);
 
   // Stats goal module, goal markers and annual report goals.
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();

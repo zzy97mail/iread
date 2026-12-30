@@ -3,15 +3,27 @@ import { liveQuery } from 'dexie';
 import { db } from './lib/db';
 import type { Book, ReadingGoalSettings, ReadingSession } from './types';
 import { ReadingGoals } from './ReadingGoals';
+import { formatCount } from './lib/util';
+import { Icon } from './Icon';
 import './home.css';
 
+function homeDuration(seconds: number): string {
+  const value = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  if (hours > 0) return minutes > 0 ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`;
+  if (minutes > 0) return `${minutes} 分钟`;
+  return value > 0 ? '不到 1 分钟' : '0 分钟';
+}
 
-export function Home({ books, goals, onOpen, onShelf, onSetup }: {
+
+export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
   books: Book[];
   goals: ReadingGoalSettings;
   onOpen: (book: Book) => void;
   onShelf: () => void;
   onSetup: () => void;
+  onYearReport: () => void;
 }) {
   const [progress, setProgress] = useState<Map<string, number>>(new Map());
   const [sessions, setSessions] = useState<ReadingSession[]>([]);
@@ -34,6 +46,19 @@ export function Home({ books, goals, onOpen, onShelf, onSetup }: {
       (book.status === 'reading' || (progress.get(book.id) ?? 0) > 0))
     .sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt));
   const dateLabel = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+  const year = new Date().getFullYear();
+  const finishedBooks = books
+    .filter(book => {
+      if (book.deleted || book.status !== 'finished') return false;
+      const finishedAt = book.finishedAt ?? book.lastOpenedAt ?? book.updatedAt;
+      return Number.isFinite(finishedAt) && new Date(finishedAt).getFullYear() === year;
+    })
+    .sort((a, b) => (b.finishedAt ?? b.lastOpenedAt ?? b.updatedAt) - (a.finishedAt ?? a.lastOpenedAt ?? a.updatedAt));
+  const finishedRows: Book[][] = [];
+  for (let index = 0; index < finishedBooks.length; index += 5) finishedRows.push(finishedBooks.slice(index, index + 5));
+  const yearSessions = sessions.filter(session => !session.deleted && /^\d{4}-\d{2}-\d{2}$/.test(session.dayKey) && session.dayKey.startsWith(`${year}-`));
+  const yearSeconds = yearSessions.reduce((sum, session) => sum + (session.activeSeconds || 0), 0);
+  const yearChars = yearSessions.reduce((sum, session) => sum + (session.chars || 0), 0);
 
   return <section className="page-content home-page">
     <div className="page-heading home-heading">
@@ -56,6 +81,37 @@ export function Home({ books, goals, onOpen, onShelf, onSetup }: {
 
     <section className="home-goals" aria-label="阅读目标">
       <ReadingGoals goals={goals} sessions={sessions} books={books} onSetup={onSetup} />
+    </section>
+
+    <section className="home-finished" aria-label="今年读完的书">
+      <div className="home-finished-head">
+        <div className="home-finished-title">
+          <h3>今年读完的书</h3>
+          <button type="button" className="home-finished-count" onClick={onYearReport} aria-label="查看今年阅读报告">
+            <strong>{finishedBooks.length}</strong>{goals.yearlyBooks > 0 && <small> / {goals.yearlyBooks}</small>}<span className="home-finished-chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+        <button type="button" className="home-finished-expand" onClick={onYearReport} aria-label="打开年度阅读报告">
+          <Icon name="expand" size={20} />
+        </button>
+      </div>
+      {finishedBooks.length ? <div className="home-finished-shelves">
+        {finishedRows.map((row, rowIndex) => <div className="home-finished-shelf" key={rowIndex}>
+          <div className="home-finished-row">
+            {row.map(book => <button key={book.id} type="button" className="home-finished-book" onClick={() => onOpen(book)} aria-label={`打开《${book.title}》`}>
+              <span className="home-finished-cover">{book.cover ? <img src={book.cover} alt="" /> : <span>{book.title.slice(0, 1)}</span>}</span>
+            </button>)}
+          </div>
+          <span className="home-shelf-board" aria-hidden="true" />
+        </div>)}
+      </div> : <div className="home-finished-empty">
+        <span>今年还没有读完的书。</span>
+        <button type="button" onClick={onShelf}>去书架</button>
+      </div>}
+      <div className="home-finished-stats">
+        <span><Icon name="clock" size={16} />{homeDuration(yearSeconds)}</span>
+        <span><Icon name="notes" size={16} />{formatCount(yearChars)} 字</span>
+      </div>
     </section>
   </section>;
 }

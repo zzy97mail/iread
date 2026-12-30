@@ -3,7 +3,7 @@ import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerE
 import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
-import { ApiError, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
+import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
 import { decodeText, SUPPORTED_FORMATS } from './lib/util';
@@ -65,6 +65,7 @@ export default function App() {
   const [page, setPage] = useState<Page>('home');
   const [settingsReturn, setSettingsReturn] = useState<Page>('me');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('preferences');
+  const [statsReportYear, setStatsReportYear] = useState<number | null>(null);
   const [books, setBooks] = useState<Book[]>([]);
   const [recordBooks, setRecordBooks] = useState<Book[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
@@ -73,6 +74,11 @@ export default function App() {
   settingsRef.current = settings;
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
+  const pageRef = useRef(page); pageRef.current = page;
+  const readingRef = useRef(reading); readingRef.current = reading;
+  const settingsReturnRef = useRef(settingsReturn); settingsReturnRef.current = settingsReturn;
+  const guardActiveRef = useRef(false);
+  const suppressPopRef = useRef(false);
   const scrollPositions = useRef<Record<string, number>>({});
   const savePageScroll = () => { scrollPositions.current[page] = window.scrollY; };
   const restorePageScroll = (delay = 0) => {
@@ -97,7 +103,7 @@ export default function App() {
     return () => window.removeEventListener('iread:updated', updated);
   }, []);
   const [toast, setToast] = useState('');
-  const [booting, setBooting] = useState(() => !!getToken());
+  const [booting, setBooting] = useState(() => !!getToken() || localStorage.getItem(GUEST_FLAG) === '1');
   const [bootError, setBootError] = useState('');
   const [offline, setOffline] = useState(!navigator.onLine);
   const [syncState, setSyncState] = useState(getSyncState);
@@ -105,8 +111,8 @@ export default function App() {
   const [guest, setGuest] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [importItems, setImportItems] = useState<ImportItem[]>([]);
-  const load = useCallback(async () => {
-    await backfillBookInfo().catch(() => undefined);
+  const load = useCallback(async (options: { fast?: boolean } = {}) => {
+    if (!options.fast) await backfillBookInfo().catch(() => undefined);
     const [all, prefs, files] = await Promise.all([
       db.books.toArray(), getSettings(), db.files.toCollection().primaryKeys(),
     ]);
@@ -115,12 +121,59 @@ export default function App() {
     setBooks(all.filter(book => !book.deleted).sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt)));
     setRecordBooks([...all].sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt)));
     setSettings(prefs);
-    await ensureFontsLoaded().then(setFonts).catch(() => setFonts([]));
+    if (options.fast) {
+      // The first frame should show the cached library immediately. Metadata
+      // backfill and font registration can finish silently afterwards.
+      void backfillBookInfo().then(changed => changed ? void load() : undefined).catch(() => undefined);
+      void ensureFontsLoaded().then(setFonts).catch(() => setFonts([]));
+    } else {
+      await ensureFontsLoaded().then(setFonts).catch(() => setFonts([]));
+    }
   }, []);
 
   useEffect(() => {
     if (!getToken()) return;
     let cancelled = false;
+    const cached = navigator.onLine ? bootAccount() : offlineAccount();
+
+    const verify = async (cachedId?: number) => {
+      if (!navigator.onLine) { setOffline(true); return; }
+      let account: UserInfo;
+      try {
+        account = await fetchMe();
+        if (cancelled) return;
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof ApiError && error.status === 401) { resetSession(); return; }
+        if (error instanceof ApiError && error.status === 0) { setOffline(true); return; }
+        // Keep the cached local library available if the verification request
+        // itself fails; sync and the next foreground reconnect can retry.
+        setToast('无法刷新账号，正在使用本地缓存');
+        return;
+      }
+      if (cachedId && account.id !== cachedId) {
+        rememberAccount(account);
+        window.location.reload();
+        return;
+      }
+      rememberAccount(account);
+      setOffline(false);
+      setUser(account);
+    };
+
+    if (cached) {
+      selectAccountDatabase(cached.id);
+      void load({ fast: true }).then(() => {
+        if (!cancelled) setUser(current => current ?? cached);
+      }).catch(err => {
+        if (!cancelled) setBootError(err instanceof Error ? err.message : '无法加载本地书架');
+      }).finally(() => {
+        if (!cancelled) setBooting(false);
+      });
+      void verify(cached.id).catch(() => undefined);
+      return () => { cancelled = true; };
+    }
+
     const boot = async () => {
       let account: UserInfo;
       try {
@@ -130,9 +183,9 @@ export default function App() {
       } catch (error) {
         if (cancelled) return;
         if (error instanceof ApiError && error.status === 401) { setToken(''); return; }
-        const cached = error instanceof ApiError && error.status === 0 && offlineAccount();
-        if (!cached) throw error;
-        account = cached;
+        const fallback = error instanceof ApiError && error.status === 0 && offlineAccount();
+        if (!fallback) throw error;
+        account = fallback;
         setOffline(true);
       }
       selectAccountDatabase(account.id);
@@ -157,6 +210,115 @@ export default function App() {
     }).finally(() => { if (!cancelled) setBooting(false); });
     return () => { cancelled = true; };
   }, [load]);
+
+  const ensureBackGuard = useCallback(() => {
+    const current = window.history.state;
+    const state = current && typeof current === 'object' ? current : {};
+    if ((state as { ireadBackGuard?: boolean }).ireadBackGuard) {
+      guardActiveRef.current = true;
+      return;
+    }
+    window.history.pushState({ ...state, ireadBackGuard: true }, '');
+    guardActiveRef.current = true;
+  }, []);
+
+  const removeBackGuard = useCallback(() => {
+    const current = window.history.state;
+    if (!(current && typeof current === 'object' && (current as { ireadBackGuard?: boolean }).ireadBackGuard)) {
+      guardActiveRef.current = false;
+      return;
+    }
+    guardActiveRef.current = false;
+    suppressPopRef.current = true;
+    window.history.back();
+  }, []);
+
+  const handleSemanticBack = useCallback((): boolean => {
+    const pageNow = pageRef.current;
+    const keepForPage = (): boolean => pageNow !== 'home' || !!readingRef.current;
+
+    const selectScrims = document.querySelectorAll<HTMLElement>('.custom-select-scrim');
+    if (selectScrims.length) {
+      selectScrims[selectScrims.length - 1].click();
+      return keepForPage();
+    }
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.dialog-panel[open]');
+    if (dialog) {
+      dialog.querySelector<HTMLButtonElement>('.dialog-cancel')?.click();
+      return keepForPage();
+    }
+    const sheets = document.querySelectorAll<HTMLElement>('.sheet-panel');
+    if (sheets.length) {
+      const sheet = sheets[sheets.length - 1];
+      (sheet.querySelector<HTMLButtonElement>('.sheet-back') ?? sheet.querySelector<HTMLButtonElement>('.sheet-close'))?.click();
+      return keepForPage();
+    }
+    const category = document.querySelector<HTMLElement>('.category-manager');
+    if (category) {
+      category.querySelector<HTMLElement>('.category-manager-head button[aria-label]')?.click();
+      return keepForPage();
+    }
+    const editor = document.querySelector<HTMLElement>('.meta-editor');
+    if (editor) {
+      const cancel = [...editor.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === '取消');
+      cancel?.click();
+      return keepForPage();
+    }
+    const report = document.querySelector<HTMLElement>('.reading-report');
+    if (report) {
+      report.querySelector<HTMLButtonElement>('.subpage-back')?.click();
+      return keepForPage();
+    }
+    if (readingRef.current) {
+      const menu = document.querySelector<HTMLElement>('.reader-menu');
+      if (menu) {
+        menu.querySelector<HTMLButtonElement>('.reader-menu-close')?.click();
+        return true;
+      }
+      const selection = document.querySelector<HTMLElement>('.reader-selection');
+      if (selection) {
+        [...selection.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === '取消')?.click();
+        return true;
+      }
+      const footnote = document.querySelector<HTMLElement>('.footnote-popover');
+      if (footnote) {
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        return true;
+      }
+      const readerBack = document.querySelector<HTMLButtonElement>('.reader-bar button[aria-label="返回书架"]');
+      if (readerBack) {
+        readerBack.click();
+        return pageNow !== 'home';
+      }
+      setReading(null);
+      return pageNow !== 'home';
+    }
+    if (pageNow === 'home') return false;
+    let target: Page = 'home';
+    if (pageNow === 'settings') target = settingsReturnRef.current;
+    else if (pageNow === 'storage' || pageNow === 'admin') target = 'me';
+    setPage(target);
+    return target !== 'home';
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      if (suppressPopRef.current) {
+        suppressPopRef.current = false;
+        return;
+      }
+      guardActiveRef.current = false;
+      if (handleSemanticBack()) ensureBackGuard();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [ensureBackGuard, handleSemanticBack]);
+
+  useEffect(() => {
+    if (!user && !guest) return;
+    if (page !== 'home' || reading) ensureBackGuard();
+    else removeBackGuard();
+  }, [user, guest, page, reading, ensureBackGuard, removeBackGuard]);
 
   const reconnect = useCallback(async () => {
     if (!user || !navigator.onLine || !getToken()) return;
@@ -247,6 +409,7 @@ export default function App() {
       localStorage.removeItem(GUEST_FLAG);
     }
     setToken(token);
+    rememberAccount(account);
     window.location.reload();
   };
   const applySettingsPatch = (patch: Partial<ReaderSettings>) => {
@@ -364,7 +527,7 @@ export default function App() {
     <main className="main-area">
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
       {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={book => void continueBook(book)}
-        onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} />}
+        onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} onYearReport={() => { setStatsReportYear(new Date().getFullYear()); goPage('stats'); }} />}
       {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => {
         if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
         savePageScroll();
@@ -378,7 +541,7 @@ export default function App() {
         savePageScroll();
         setReading({ book, settings, anchor });
       }} />}
-      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats', 'goals')} />}
+      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats', 'goals')} initialReportYear={statsReportYear} onReportOpened={() => setStatsReportYear(null)} />}
       {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={(section) => openSettings('me', section)} onStorage={() => goPage('storage')}
         onAdmin={() => goPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
         notify={setToast} onDeleteAccount={() => void deleteCurrentAccount()} />}
@@ -1852,9 +2015,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const immersiveFullscreen = settings.fullscreenMode === 'immersive'
     || (settings.fullscreenMode === 'auto' && window.matchMedia('(pointer: coarse)').matches);
   const toggleChromeRef = useRef<() => void>(() => {});
-  const closeRef = useRef<() => Promise<void>>(async () => undefined);
-  const readerHistoryRef = useRef(false);
-  const readerMenuRef = useRef(false);
   const closingRef = useRef(false);
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1878,40 +2038,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     document.addEventListener('pointerdown', close, true);
     return () => document.removeEventListener('pointerdown', close, true);
   }, [footnotePopup]);
-  useEffect(() => {
-    const state = window.history.state as { ireadReader?: boolean } | null;
-    if (!state?.ireadReader) {
-      window.history.pushState({ ...(state && typeof state === 'object' ? state : {}), ireadReader: true }, '');
-      readerHistoryRef.current = true;
-    }
-    const onPopState = () => {
-      if (readerMenuRef.current) {
-        setPanel(null);
-        setMoreOpen(false);
-        setFootnotePopup(null);
-        if (selection.current) {
-          selection.current = null;
-          customRange.current = null;
-          setQuote(null);
-          setSelectionView(null);
-          setSelectionCopied(false);
-        }
-        const state = window.history.state as { ireadReader?: boolean } | null;
-        window.history.pushState({ ...(state && typeof state === 'object' ? state : {}), ireadReader: true }, '');
-        readerHistoryRef.current = true;
-        return;
-      }
-      void closeRef.current();
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => {
-      window.removeEventListener('popstate', onPopState);
-      if (readerHistoryRef.current && (window.history.state as { ireadReader?: boolean } | null)?.ireadReader) {
-        readerHistoryRef.current = false;
-        window.history.back();
-      }
-    };
-  }, []);
   useEffect(() => { if (panel === null) setMoreOpen(false); }, [panel]);
   const toggleFullscreen = async () => {
     if (immersiveFullscreen) {
@@ -1934,7 +2060,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const [quote, setQuote] = useState<SelectionQuote | null>(null);
   const [selectionView, setSelectionView] = useState<CustomSelectionView | null>(null);
   const [selectionCopied, setSelectionCopied] = useState(false);
-  readerMenuRef.current = panel !== null || moreOpen || !!footnotePopup || !!quote;
   const [saving, setSaving] = useState(false);
   const [inkColor, setInkColor] = useState<string>('gold');
   const [speaking, setSpeaking] = useState(false);
@@ -2522,7 +2647,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     closingRef.current = true;
     onClose();
   };
-  closeRef.current = close;
   const bookmark = async () => {
     const fixed = !!view.current?.isFixedLayout;
     const page = sectionInfo?.current ?? 0;

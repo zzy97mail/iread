@@ -509,7 +509,7 @@ function AnnualReport({ year, years, books, sessions, dates, goals, onYear, onCl
   </section>;
 }
 
-export function Stats({ books, goals, onOpenSettings }: { books: Book[]; goals?: ReadingGoalSettings; onOpenSettings?: () => void }) {
+export function Stats({ books, goals, onOpenSettings, initialReportYear, onReportOpened }: { books: Book[]; goals?: ReadingGoalSettings; onOpenSettings?: () => void; initialReportYear?: number | null; onReportOpened?: () => void }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStats>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
@@ -518,6 +518,11 @@ export function Stats({ books, goals, onOpenSettings }: { books: Book[]; goals?:
   const [summaryScope, setSummaryScope] = useState<SummaryScope>('all');
   const [detailId, setDetailId] = useState('');
   const [reportYear, setReportYear] = useState<number | null>(null);
+  useEffect(() => {
+    if (initialReportYear == null) return;
+    setReportYear(initialReportYear);
+    onReportOpened?.();
+  }, [initialReportYear, onReportOpened]);
   const [configOpen, setConfigOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managerSelected, setManagerSelected] = useState<Set<string>>(new Set());

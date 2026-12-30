@@ -15,6 +15,18 @@ export function rememberAccount(user: UserInfo) {
   }
 }
 
+/** Local account snapshot for the instant first paint. It is only used to open the local database while /me is verified in the background. */
+export function bootAccount(): UserInfo | null {
+  if (!getToken()) return null;
+  try {
+    const { user } = JSON.parse(localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY) || '{}');
+    if (Number.isSafeInteger(user?.id) && user.id > 0 && !user.mustChangePassword) {
+      return { ...user, isAdmin: false };
+    }
+  } catch { /* The background /me check will recover from a corrupt snapshot. */ }
+  return null;
+}
+
 export function offlineAccount(): UserInfo | null {
   if (!getToken()) return null;
   try {

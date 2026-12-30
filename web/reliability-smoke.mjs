@@ -53,6 +53,18 @@ try {
   await page.getByText('已重新全量同步', { exact: true }).waitFor({ timeout: 20000 });
   await page.getByText(/待同步 0 条/).waitFor({ timeout: 15000 });
 
+  // Cached boot: a pending /me verification must not block the Home screen.
+  let releaseMe = () => {};
+  const meGate = new Promise(resolve => { releaseMe = resolve; });
+  const mePattern = /\/api\/me$/;
+  await page.route(mePattern, async route => { await meGate; await route.continue().catch(() => undefined); });
+  await page.reload();
+  await page.getByRole('heading', { name: '阅读', exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText('正在加载书架…').count(), 0, 'cached data skips the blocking loader');
+  releaseMe();
+  await page.unroute(mePattern);
+  await page.waitForTimeout(200);
+
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: sync diagnostics, offline cache status and full resync');
 } finally {
