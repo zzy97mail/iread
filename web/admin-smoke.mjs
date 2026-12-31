@@ -1,6 +1,9 @@
 // Run only on a fresh, disposable iRead server: this changes the bootstrap password.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { openShelf, launchBrowser } from './test-browser.mjs';
+
+const appVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 const baseURL = process.env.IREAD_TEST_URL || 'http://127.0.0.1:8787';
 assert.match(new URL(baseURL).hostname, /^(127\.0\.0\.1|localhost)$/, 'Use a disposable local instance');
@@ -25,6 +28,8 @@ async function login(page, user, pass) {
 
 try {
   const page = await open();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehaviorY), 'none');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).overscrollBehaviorY), 'none');
   await login(page, 'admin', initial);
   await page.getByLabel('当前密码').fill(initial);
   assert.equal(await button(page, '管理控制台').count(), 0);
@@ -44,6 +49,14 @@ try {
   await page.getByText('存储配额', { exact: true }).waitFor();
   await page.getByRole('button', { name: '导出账号数据' }).waitFor();
   await button(page, '返回我的').click();
+  await button(page, '关于 iRead').click();
+  const about = page.getByRole('dialog', { name: '关于 iRead' });
+  await about.waitFor();
+  await about.getByText('当前版本').waitFor();
+  await about.getByText(`v${appVersion}`, { exact: true }).waitFor();
+  await about.getByRole('button', { name: '检查更新' }).click();
+  await about.getByText(/当前已是最新版本|发现新版本|检查更新失败/).waitFor();
+  await button(about, '关闭').click();
   await button(page, '管理控制台').click();
   const registration = page.getByRole('switch', { name: '自助注册' });
   const initialRegistration = await registration.isChecked();

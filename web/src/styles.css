@@ -219,6 +219,36 @@
   overflow-wrap: anywhere;
 }
 
+.update-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: var(--z-toast);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: 92vw;
+  padding: 8px 10px 8px 18px;
+  border-radius: 999px;
+  background: rgba(31, 31, 31, .94);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+.update-toast button {
+  min-height: 34px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #1d1d1f;
+  font-size: 13px;
+  font-weight: 600;
+}
+.update-toast button:disabled { opacity: .65; cursor: wait; }
+
 /* ---------- bookshelf ---------- */
 .shelf-heading { align-items: center; }
 .shelf-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -740,6 +770,8 @@
 .theme-eink .shelf-toolbar,
 .theme-eink .auth-card,
 .theme-eink .profile-card,
+.theme-eink .update-toast { background: #000; color: #fff; }
+.theme-eink .update-toast button { background: #fff; color: #000; }
 .theme-eink .account-row,
 .theme-eink .account-list,
 .theme-eink .settings-card,
@@ -809,7 +841,7 @@
   .page-heading { margin-bottom: 18px; align-items: flex-start; }
   .page-heading h1 { font-size: 30px; font-weight: 800; letter-spacing: -.03em; }
   .page-heading .muted { margin-top: 4px; color: #8a8a8a; font-size: 13px; }
-  .toast { bottom: calc(94px + env(safe-area-inset-bottom)); }
+  .toast, .update-toast { bottom: calc(94px + env(safe-area-inset-bottom)); }
   .primary, .import-button { background: #111; color: #fff; }
   .secondary { border-color: #e9e9e9; background: #fff; color: #111; }
   .folder-import { border: 1px solid #ececec; background: #fff; color: #111; }

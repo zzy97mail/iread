@@ -8,6 +8,7 @@ import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChange
 import type { Annotation, Book, BookChapterIndex, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
 import { countChineseChars, decodeText, formatCount, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
+import { AboutSheet } from './About';
 import { Stats } from './Stats';
 import { Home } from './Home';
 import { BookOpenOverlay, type BookOpenOrigin } from './BookOpenOverlay';
@@ -31,6 +32,7 @@ import { shareCard } from './lib/shareCard';
 import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
+import { applyUpdate, useUpdateState } from './lib/update';
 
 type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'storage' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -126,12 +128,8 @@ export default function App() {
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
   }, [reading, closingBook]);
-  useEffect(() => {
-    const updated = () => setToast('新版本已就绪，刷新页面后生效');
-    window.addEventListener('iread:updated', updated);
-    return () => window.removeEventListener('iread:updated', updated);
-  }, []);
   const [toast, setToast] = useState('');
+  const update = useUpdateState();
   const [booting, setBooting] = useState(() => !!getToken() || localStorage.getItem(GUEST_FLAG) === '1');
   const [bootError, setBootError] = useState('');
   const [offline, setOffline] = useState(!navigator.onLine);
@@ -711,7 +709,10 @@ export default function App() {
         <Admin user={user} />
       </>}
     </main>
-    {toast && <div className="toast" role="status">{toast}</div>}
+    {update.available ? <div className="update-toast" role="status">
+      <span>{update.activating ? '正在更新 iRead…' : '发现新版本'}</span>
+      <button type="button" disabled={update.activating} onClick={() => void applyUpdate()}>{update.activating ? '请稍候' : '刷新'}</button>
+    </div> : toast && <div className="toast" role="status">{toast}</div>}
     <DialogHost />
   </div>;
   const overlayTheme = (book: Book) => (book.readerTheme && book.readerTheme !== 'inherit' ? book.readerTheme : settings.theme);
@@ -1578,7 +1579,7 @@ function AuthScreen({ onAuthed, onGuest, guest = false }: {
     {onGuest && <button className="link-button" onClick={onGuest}>{guest ? '返回本地书架' : '先不登录，本地阅读'}</button>}</div></div>;
 }
 
-type AccountPanel = 'data' | 'security' | 'devices' | null;
+type AccountPanel = 'data' | 'security' | 'devices' | 'about' | null;
 
 function DeviceSessionsSheet({ onClose, notify }: { onClose: () => void; notify: (message: string) => void }) {
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
@@ -1753,6 +1754,15 @@ function Account({ user, guest, offline, books, syncState, onSync, onSettings, o
       <SyncCenter state={syncState} offline={offline} books={books} onSync={onSync} />
     </>}
 
+    <h2 className="section-label">关于</h2>
+    <div className="account-list">
+      <button type="button" className="account-row" aria-label="关于 iRead" onClick={() => setPanel('about')}>
+        <span className="row-icon"><Icon name="info" size={18} /></span>
+        <span className="row-text"><strong>关于 iRead</strong><small>软件简介、版本号和检查更新</small></span>
+        <span className="chevron"><Icon name="chevron" size={18} /></span>
+      </button>
+    </div>
+
     {panel === 'data' && <Sheet title="数据与备份" onClose={closePanel}>
       <SheetSectionList sections={[{ title: '本机与备份', items: dataItems }]} onClose={closePanel} />
     </Sheet>}
@@ -1760,6 +1770,7 @@ function Account({ user, guest, offline, books, syncState, onSync, onSettings, o
       <SheetSectionList sections={[{ title: `账号：${user?.username ?? ''}`, items: securityItems }]} onClose={closePanel} />
     </Sheet>}
     {panel === 'devices' && <DeviceSessionsSheet onClose={closePanel} notify={notify} />}
+    {panel === 'about' && <AboutSheet onClose={closePanel} />}
   </section>;
 }
 
@@ -2244,7 +2255,7 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   const imageCss = `img, svg { max-width: 100% !important; max-height: ${imageMaxHeight}px !important; height: auto !important; object-fit: contain !important; } img { display: block !important; margin-left: auto !important; margin-right: auto !important; break-inside: avoid !important; page-break-inside: avoid !important; } figure { max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }`;
   const coverCss = `html.iread-cover-page, html.iread-cover-page body { height: 100% !important; } html.iread-cover-page body { display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } html.iread-cover-page body > div, html.iread-cover-page body > p, html.iread-cover-page body > figure, html.iread-cover-page body > section { width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; } html.iread-cover-page img, html.iread-cover-page svg { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; }`;
   const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${settings.marginTop}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header .iread-bleed-image svg { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
-  el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; overscroll-behavior-x: none !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
+  el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; overscroll-behavior-x: none !important; overscroll-behavior-y: none !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
 }
 
 type ReaderPanel = 'toc' | 'notes' | 'progress' | 'display' | 'more' | 'search' | 'compose' | null;

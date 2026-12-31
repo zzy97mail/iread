@@ -262,7 +262,7 @@ func (s *Server) runBackupJob(job *StorageJob) {
 	rows.Close()
 	manifest := instanceBackupManifest{
 		Format: instanceBackupFormat, Version: instanceBackupVersion, CreatedAt: time.Now().UnixMilli(),
-		Users: users, Blobs: blobs, AccountsSHA256: accountsSHA, AppVersion: "0.20.0", BackendKind: s.cfg.StorageBackend,
+		Users: users, Blobs: blobs, AccountsSHA256: accountsSHA, AppVersion: ireadAppVersion, BackendKind: s.cfg.StorageBackend,
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

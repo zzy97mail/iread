@@ -134,3 +134,19 @@
 .theme-eink .sheet-backdrop { background: rgba(0, 0, 0, .35); animation: none; }
 .theme-eink .sheet-section h3, .theme-eink .sheet-item-text small, .theme-eink .sheet-item-icon, .theme-eink .sheet-close { color: #111; }
 .theme-eink .sheet-close, .theme-eink .sheet-cancel { border: 1px solid #000; background: #fff; }
+
+.about-intro { display: flex; align-items: flex-start; gap: 14px; padding: 4px 0 16px; }
+.about-mark { flex: 0 0 auto; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 16px; background: var(--accent); color: #fff; font-size: 24px; font-weight: 700; letter-spacing: -.04em; }
+.about-mark span { opacity: .8; font-weight: 500; margin-left: 1px; }
+.about-intro h3 { margin: 2px 0 6px; font-size: 20px; }
+.about-intro p { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.65; }
+.about-version { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
+.about-version strong { color: var(--text); font-size: 14px; font-weight: 600; }
+.about-update { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; }
+.about-update > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.about-update strong { font-size: 14px; font-weight: 600; }
+.about-update small { color: var(--text-2); font-size: 12px; line-height: 1.45; }
+.about-update button { flex: 0 0 auto; }
+.about-status { margin: 0 0 10px; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.about-status.about-ready { color: var(--accent-600); }
+.about-footnote { margin: 8px 0 0; padding-top: 14px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 11px; line-height: 1.55; }

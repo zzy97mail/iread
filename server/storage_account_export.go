@@ -65,7 +65,7 @@ func (s *Server) handleMyExport(w http.ResponseWriter, r *http.Request) {
 	}
 	manifest := accountExportManifest{
 		Format: "iread-account", Version: 1, CreatedAt: time.Now().UnixMilli(),
-		UserID: u.ID, Username: u.Username, Blobs: blobs, AppVersion: "0.20.0",
+		UserID: u.ID, Username: u.Username, Blobs: blobs, AppVersion: ireadAppVersion,
 	}
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

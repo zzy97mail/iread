@@ -34,7 +34,8 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; touch-action: pan-x pan-y; }
+html, body { margin: 0; touch-action: pan-x pan-y; overscroll-behavior-y: none; }
+.app-shell { overscroll-behavior-y: none; }
 * { -webkit-tap-highlight-color: transparent; }
 body {
   min-width: 320px;

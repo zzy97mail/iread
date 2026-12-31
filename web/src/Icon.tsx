@@ -2,7 +2,7 @@ export type IconName =
   | 'home' | 'book' | 'notes' | 'stats' | 'user' | 'sync' | 'search' | 'plus'
   | 'settings' | 'admin' | 'lock' | 'logout' | 'back' | 'chevron'
   | 'check' | 'download' | 'trash' | 'edit' | 'chevronLeft' | 'chevronRight' | 'target' | 'storage' | 'clock'
-  | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices' | 'bookmark' | 'headphones' | 'folder';
+  | 'list' | 'expand' | 'collapse' | 'more' | 'upload' | 'devices' | 'bookmark' | 'headphones' | 'folder' | 'info';
 
 const paths: Record<IconName, string> = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5M9 21v-6h6v6"/>',
@@ -37,6 +37,7 @@ const paths: Record<IconName, string> = {
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   storage: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
 };
 
 export function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {

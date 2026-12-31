@@ -4,7 +4,10 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 
+const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string };
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(packageJson.version || '0.0.0') },
   plugins: [react(), {
     name: 'iread-offline', apply: 'build',
     writeBundle({ dir }) {
