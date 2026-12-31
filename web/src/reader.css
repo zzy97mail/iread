@@ -225,6 +225,10 @@
 .reader-toc { list-style: none; padding: 0; margin: 0; }
 .reader-toc .reader-toc { padding-inline-start: 14px; }
 .reader-toc button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   width: 100%;
   padding: 9px 8px;
   border-radius: 8px;
@@ -232,6 +236,9 @@
   font-size: 14px;
   text-align: left;
 }
+.reader-toc-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-toc-meta { flex: 0 0 auto; color: var(--reader-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reader-toc-static { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 8px; color: var(--reader-fg); font-size: 14px; }
 @media (hover: hover) { .reader-toc button:hover { background: var(--reader-hover); } }
 .reader-toc button[aria-current] { color: var(--accent-600); font-weight: 600; }
 .reader-shell.theme-eink .reader-toc button { color: #000; }

@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { liveQuery } from 'dexie';
-import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
+import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, exitReread, finishReread, getChapterIndex, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveChapterIndex, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, startReread, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
 import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
-import type { Annotation, Book, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
-import { countChineseChars, decodeText, SUPPORTED_FORMATS } from './lib/util';
+import type { Annotation, Book, BookChapterIndex, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
+import { countChineseChars, decodeText, formatCount, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
 import { Home } from './Home';
@@ -19,9 +19,10 @@ import { extractBookMetadata, shrinkCover } from './lib/metadata';
 import { Settings, type SettingsSection } from './Settings';
 import { StorageSettings } from './StorageSettings';
 import { parseTxtChapters, chapterAt } from './lib/txt';
+import { CHAPTER_INDEX_VERSION, countDocumentChars, flattenToc, makeSectionChapterIndex, makeTxtChapterIndex } from './lib/chapterIndex';
 import { Icon } from './Icon';
 import { useDataTools } from './DataTools';
-import { confirmDialog, confirmDialogChoice, promptDialog, DialogHost } from './Dialog';
+import { chooseDialog, confirmDialog, confirmDialogChoice, promptDialog, DialogHost } from './Dialog';
 import { Sheet, SheetSectionList, type SheetSection } from './Sheet';
 import { ActionsMenu } from './ActionsMenu';
 import { shareCard } from './lib/shareCard';
@@ -66,6 +67,7 @@ export default function App() {
   const [settingsReturn, setSettingsReturn] = useState<Page>('me');
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('preferences');
   const [statsReportYear, setStatsReportYear] = useState<number | null>(null);
+  const [statsBookId, setStatsBookId] = useState<string | null>(null);
   const [books, setBooks] = useState<Book[]>([]);
   const [recordBooks, setRecordBooks] = useState<Book[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
@@ -90,6 +92,11 @@ export default function App() {
     if (next === page) { window.scrollTo({ top: 0 }); return; }
     savePageScroll();
     setPage(next);
+  };
+  const openReadingArchive = (book: Book) => {
+    setStatsReportYear(null);
+    setStatsBookId(book.id);
+    goPage('stats');
   };
   const openSettings = (from: Page, section: SettingsSection = 'preferences') => {
     setSettingsReturn(from);
@@ -429,6 +436,24 @@ export default function App() {
       setSettings(saved);
     }).catch(() => setToast('设置保存失败'));
   };
+  const closeReader = () => {
+    const closed = reading;
+    if (!closed) return;
+    setReading(null);
+    restorePageScroll(120);
+    void (async () => {
+      try {
+        if (closed.book.rereading) {
+          const progress = await getProgress(closed.book.id);
+          if (progress && progress.fraction >= 0.995) {
+            await finishReread(closed.book.id);
+            setToast('二刷完成');
+          }
+        }
+      } catch { /* closing the reader must still finish */ }
+      await load();
+    })();
+  };
   if (booting) return <main className="page-content" role="status">正在加载书架…</main>;
   if (bootError) return <main className="page-content"><p role="alert">{bootError}</p><button onClick={() => window.location.reload()}>重试</button><button onClick={resetSession}>返回登录</button></main>;
   if (!user && !guest) return <AuthScreen onAuthed={finishAuth} onGuest={enterGuest} />;
@@ -436,7 +461,7 @@ export default function App() {
   if (user && (user.mustChangePassword || changingPassword)) return <PasswordChange onDone={resetSession} onCancel={() => void signOut()} />;
   if (!settings) return null;
   if (reading) return <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
-    onSettings={applySettingsPatch} onClose={() => { setReading(null); void load(); restorePageScroll(120); }} />;
+    onSettings={applySettingsPatch} onClose={closeReader} />;
   const continueBook = async (book: Book) => {
     let target = book;
     if (book.source === 'server') {
@@ -448,6 +473,25 @@ export default function App() {
       } catch (error) {
         setToast(error instanceof Error ? error.message : '无法打开云端书籍');
         return;
+      }
+    }
+    if (target.status === 'finished' && !target.rereading) {
+      const choice = await chooseDialog({
+        title: '这本书已经读完',
+        message: `《${target.title}》要继续原来的进度，还是从第一章重新二刷？`,
+        options: [
+          { value: 'continue', label: '继续原来进度', hint: '不重置进度，不重复累计章节字数' },
+          { value: 'reread', label: '从第一章二刷', hint: '从头开始，本次读完的章节字数可再次累计' },
+        ],
+      });
+      if (!choice) return;
+      if (choice === 'reread') {
+        try {
+          target = await startReread(target.id) ?? target;
+        } catch {
+          setToast('无法开始二刷');
+          return;
+        }
       }
     }
     if (!target.status || target.status === 'want') void setBookStatus(target.id, 'reading');
@@ -528,11 +572,7 @@ export default function App() {
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
       {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={book => void continueBook(book)}
         onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} onYearReport={() => { setStatsReportYear(new Date().getFullYear()); goPage('stats'); }} />}
-      {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => {
-        if (!book.status || book.status === 'want') void setBookStatus(book.id, 'reading');
-        savePageScroll();
-        setReading({ book, settings });
-      }} reload={load} notify={setToast} offline={offline} importItems={importItems} onRetryImports={retryImports} onDismissImports={() => setImportItems([])} />}
+      {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => void continueBook(book)} onReadingArchive={openReadingArchive} reload={load} notify={setToast} offline={offline} importItems={importItems} onRetryImports={retryImports} onDismissImports={() => setImportItems([])} />}
       {page === 'notes' && <Notes books={recordBooks} theme={settings.theme} onOpen={(bookId, anchor) => {
         const book = recordBooks.find(b => b.id === bookId);
         if (!book || book.deleted) return setToast('这本书已从书架移除，仅保留阅读记录');
@@ -541,7 +581,7 @@ export default function App() {
         savePageScroll();
         setReading({ book, settings, anchor });
       }} />}
-      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats', 'goals')} initialReportYear={statsReportYear} onReportOpened={() => setStatsReportYear(null)} />}
+      {page === 'stats' && <Stats books={recordBooks} goals={settings.readingGoals} onOpenSettings={() => openSettings('stats', 'goals')} initialReportYear={statsReportYear} onReportOpened={() => setStatsReportYear(null)} initialBookId={statsBookId} onBookOpened={() => setStatsBookId(null)} />}
       {page === 'me' && <Account user={user} guest={guest} offline={offline} books={books} syncState={syncState} onSync={() => void sync()} onSettings={(section) => openSettings('me', section)} onStorage={() => goPage('storage')}
         onAdmin={() => goPage('admin')} onChangePassword={() => setChangingPassword(true)} onSignOut={() => void signOut()} onLogin={() => setAuthOpen(true)}
         notify={setToast} onDeleteAccount={() => void deleteCurrentAccount()} />}
@@ -790,8 +830,8 @@ function DeleteBookSheet({ book, offline, onClose, onConfirm }: {
   </Sheet>;
 }
 
-function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offline, importItems, onRetryImports, onDismissImports }: {
-  books: Book[]; bookInfoSource: ReaderSettings['bookInfoSource']; onImport: (files: File[]) => void; onOpen: (book: Book) => void;
+function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, reload, notify, offline, importItems, onRetryImports, onDismissImports }: {
+  books: Book[]; bookInfoSource: ReaderSettings['bookInfoSource']; onImport: (files: File[]) => void; onOpen: (book: Book) => void; onReadingArchive: (book: Book) => void;
   reload: () => Promise<void>; notify: (message: string) => void; offline: boolean;
   importItems: ImportItem[]; onRetryImports: () => void; onDismissImports: () => void;
 }) {
@@ -1321,6 +1361,14 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, reload, notify, offlin
             label: cardMenu.status === 'finished' ? '标为在读' : '标为已读', hint: '更新书架阅读状态', icon: <Icon name="check" size={18} />,
             onSelect: () => { void setBookStatus(cardMenu.id, cardMenu.status === 'finished' ? 'reading' : 'finished').then(reload); },
           },
+          ...(cardMenu.rereading ? [{
+            label: '退出二刷', hint: '恢复开始二刷前的阅读进度', icon: <Icon name="back" size={18} />,
+            onSelect: () => { void exitReread(cardMenu.id).then(async () => { setCardMenu(null); notify('已恢复原来进度'); await reload(); }).catch(() => notify('无法退出二刷')); },
+          }] : []),
+          {
+            label: '阅读档案', hint: '这本书的阅读时长、字数和进度', icon: <Icon name="stats" size={18} />,
+            onSelect: () => { setCardMenu(null); onReadingArchive(cardMenu); },
+          },
           {
             label: '删除书籍', hint: '选择仅删本机缓存，或同时删除云端', icon: <Icon name="trash" size={18} />, danger: true,
             onSelect: () => void remove(cardMenu),
@@ -1786,11 +1834,32 @@ function markLargeImagePage(doc: Document) {
   }
 }
 
-function Contents({ items, current, jump }: { items: TocItem[]; current: string; jump: (href: string) => void }) {
-  return <ul className="reader-toc">{items.map((item, i) => <li key={i}>
-    {item.href ? <button type="button" onClick={() => jump(item.href!)} aria-current={current === item.href ? 'location' : undefined}>{item.label || '未命名章节'}</button> : <span>{item.label}</span>}
-    {!!item.subitems?.length && <Contents items={item.subitems} current={current} jump={jump} />}
-  </li>)}</ul>;
+type TocMetaInfo = { chars: number | null; page: number | null; approximate: boolean };
+type TocMetaMap = Record<string, TocMetaInfo>;
+
+function chapterCountLabel(chars: number): string {
+  if (chars >= 10000) return `${(chars / 10000).toFixed(chars >= 100000 ? 0 : 1)} 万字`;
+  return `${formatCount(chars)} 字`;
+}
+
+function Contents({ items, current, jump, meta = {} }: {
+  items: TocItem[]; current: string; jump: (href: string) => void; meta?: TocMetaMap;
+}) {
+  return <ul className="reader-toc">{items.map((item, i) => {
+    const info = item.href ? meta[item.href] : undefined;
+    const metaText = info
+      ? `${info.chars == null ? '—' : chapterCountLabel(info.chars)} · ${info.page == null ? '—' : `${info.approximate ? '约 ' : ''}P${info.page}`}`
+      : '';
+    return <li key={i}>
+      {item.href
+        ? <button type="button" onClick={() => jump(item.href!)} aria-current={current === item.href ? 'location' : undefined} aria-label={item.label || '未命名章节'}>
+          <span className="reader-toc-label">{item.label || '未命名章节'}</span>
+          {metaText && <span className="reader-toc-meta" aria-hidden="true">{metaText}</span>}
+        </button>
+        : <span className="reader-toc-static"><span>{item.label}</span>{metaText && <span className="reader-toc-meta">{metaText}</span>}</span>}
+      {!!item.subitems?.length && <Contents items={item.subitems} current={current} jump={jump} meta={meta} />}
+    </li>;
+  })}</ul>;
 }
 
 function isFootnoteReference(a: Element) {
@@ -1817,6 +1886,7 @@ type FoliateView = HTMLElement & SearchView & {
   isFixedLayout: boolean;
   renderer: HTMLElement & { setStyles?(css: string): void; getContents?(): { doc?: Document; index?: number }[]; size?: number; page?: number };
   resolveNavigation(target: string): { index: number } | undefined;
+  lastLocation?: { location?: { current?: number; total?: number } };
   addAnnotation(mark: TextMark): Promise<unknown>;
   deleteAnnotation(mark: TextMark): Promise<unknown>;
   open(file: File): Promise<void>;
@@ -2075,8 +2145,13 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const [now, setNow] = useState(() => new Date());
   const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null);
   const [txtPages, setTxtPages] = useState<{ current: number; total: number } | null>(null);
+  const [chapterIndex, setChapterIndex] = useState<BookChapterIndex | null>(null);
+  const [locationPages, setLocationPages] = useState<number | null>(null);
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
   const scanned = useRef(0);
+  const jumpGuardRef = useRef(0);
+  const countWordsRef = useRef(book.status !== 'finished' || !!book.rereading);
+  countWordsRef.current = book.status !== 'finished' || !!book.rereading;
   const chapterTracker = useRef<ChapterTracker>({ mode: 'none', current: '', completed: new Set(), counts: new Map(), tracking: false });
   const resetChapterTracker = useCallback((mode: ChapterTracker['mode']) => {
     scanned.current = 0;
@@ -2086,6 +2161,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const finishChapter = useCallback((key: string) => {
     const tracker = chapterTracker.current;
     if (!key || tracker.completed.has(key)) return;
+    if (!countWordsRef.current || jumpGuardRef.current > performance.now()) return;
     const chars = tracker.counts.get(key) ?? 0;
     if (chars <= 0) return;
     tracker.completed.add(key);
@@ -2173,14 +2249,15 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           charsSeconds += session.activeSeconds;
         }
       }
+      const totalChars = chapterIndex?.totalChars ?? book.totalChars;
       let remaining: number | null = null;
       if (progress >= 0.995) remaining = 0;
-      else if (book.totalChars && charsSeconds > 0) remaining = ((1 - progress) * book.totalChars) / (chars / charsSeconds);
+      else if (totalChars && charsSeconds > 0) remaining = ((1 - progress) * totalChars) / (chars / charsSeconds);
       else if (progress > 0 && read > 0) remaining = read * (1 - progress) / progress;
       setTimeEstimate({ read, remaining });
     })();
     return () => { cancelled = true; };
-  }, [ready, panel, book.id, book.totalChars, progress]);
+  }, [ready, panel, book.id, book.totalChars, chapterIndex?.totalChars, progress]);
   const changeQuote = (value: SelectionQuote | null) => {
     selection.current = value;
     setQuote(value);
@@ -2287,16 +2364,26 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     };
     void (async () => {
       try {
-        const [blob, saved, annotations, bookmarks] = await Promise.all([
+        const [blob, saved, annotations, bookmarks, cachedChapterIndex] = await Promise.all([
           fetchBookFile(book), getProgress(book.id),
           db.annotations.where('bookId').equals(book.id).filter(x => !x.deleted).toArray(),
           db.bookmarks.where('bookId').equals(book.id).filter(x => !x.deleted).toArray(),
+          getChapterIndex(book.id),
         ]);
         if (signal.aborted) return;
+        const cachedIndex = cachedChapterIndex && cachedChapterIndex.sha256 === book.sha256
+          && cachedChapterIndex.version === CHAPTER_INDEX_VERSION ? cachedChapterIndex : null;
         marks.current = annotations;
         setAnnotations(annotations);
         setBookmarks(bookmarks);
         if (!blob) throw new Error('找不到书籍文件，请联网同步或重新导入');
+        if (book.format !== 'txt' && cachedIndex) {
+          setChapterIndex(cachedIndex);
+          chapterTracker.current.counts = new Map(cachedIndex.chapters.map(entry => [
+            `section:${entry.locator.section ?? entry.index}`, entry.chars,
+          ]));
+          if (book.totalChars !== cachedIndex.totalChars) void updateBookMeta(book.id, { totalChars: cachedIndex.totalChars }).catch(() => undefined);
+        }
         if (book.format === 'txt') {
           const contents = decodeText(await blob.arrayBuffer());
           if (signal.aborted) return;
@@ -2312,16 +2399,13 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
             container.replaceChildren(face, pre);
           } else container.replaceChildren(pre);
           const chapters = parseTxtChapters(contents);
-          const chapterCounts = new Map<string, number>();
-          if (chapters.length) {
-            for (let index = 0; index < chapters.length; index++) {
-              const end = chapters[index + 1]?.offset ?? contents.length;
-              chapterCounts.set(`txt:${chapters[index].offset}`, countChineseChars(contents.slice(chapters[index].offset, end)));
-            }
-          } else {
-            chapterCounts.set('txt:0', countChineseChars(contents));
-          }
-          chapterTracker.current.counts = chapterCounts;
+          const index = cachedIndex ?? makeTxtChapterIndex(book.id, book.sha256, contents);
+          chapterTracker.current.counts = new Map(index.chapters.map(entry => [
+            `txt:${entry.locator.offset ?? 0}`, entry.chars,
+          ]));
+          setChapterIndex(index);
+          if (!cachedIndex) void saveChapterIndex(index).catch(() => undefined);
+          if (book.totalChars !== index.totalChars) void updateBookMeta(book.id, { totalChars: index.totalChars }).catch(() => undefined);
           setToc(chapters.map(ch => ({ label: ch.label, href: `txt:${ch.offset}` })));
           const syncChapter = (fraction: number, allowComplete = true) => {
             const ch = chapterAt(chapters, fraction, contents.length);
@@ -2402,6 +2486,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           const initialFraction = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
           syncChapter(initialFraction, false);
           chapterTracker.current.tracking = true;
+          const initialPages = Math.max(1, Math.ceil(pre.scrollHeight / Math.max(1, pre.clientHeight)));
+          setTxtPages({ current: Math.min(initialPages, Math.floor(initialFraction * (initialPages - 1)) + 1), total: initialPages });
           setProgress(initialFraction);
           pre.addEventListener('scroll', () => {
             const f = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
@@ -2605,7 +2691,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           };
           el.addEventListener('create-overlay', redraw, { signal });
           el.addEventListener('relocate', event => {
-            const { fraction, cfi, section, tocItem } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem }>).detail;
+            const { fraction, cfi, section, tocItem, location } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem; location?: { current?: number; total?: number } }>).detail;
+            if (location?.total) setLocationPages(location.total);
             if (section) {
               const key = `section:${section.current}`;
               enterChapter(key);
@@ -2625,10 +2712,46 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           else if (jumpTo?.cfi) await el.goTo(jumpTo.cfi).catch(() => setError('无法跳转到标注位置'));
           else if (jumpTo?.fraction != null) await el.goToFraction(jumpTo.fraction).catch(() => setError('无法跳转到标注位置'));
           chapterTracker.current.tracking = true;
+          setLocationPages(el.lastLocation?.location?.total ?? null);
           const nextPage = el.next.bind(el);
           const prevPage = el.prev.bind(el);
           el.next = () => turnPage('next', nextPage);
           el.prev = () => turnPage('prev', prevPage);
+          if (!cachedIndex && !el.isFixedLayout && book.format !== 'pdf' && book.format !== 'cbz') {
+            void (async () => {
+              try {
+                const sections = el.book.sections ?? [];
+                const labels = new Map<number, string>();
+                for (const item of flattenToc(el.book.toc ?? [])) {
+                  if (!item.href) continue;
+                  const resolved = el.resolveNavigation(item.href);
+                  if (resolved && !labels.has(resolved.index)) labels.set(resolved.index, item.label);
+                }
+                const built: BookChapterIndex['chapters'] = [];
+                for (let index = 0; index < sections.length; index++) {
+                  if (signal.aborted) return;
+                  let chars = 0;
+                  try {
+                    const doc = await sections[index].createDocument?.();
+                    if (signal.aborted) return;
+                    chars = countDocumentChars(doc);
+                  } catch { /* one broken content file must not block the other chapters */ }
+                  built.push({
+                    index, label: labels.get(index), chars,
+                    locator: { section: index }, startFraction: 0,
+                  });
+                }
+                if (signal.aborted) return;
+                const builtIndex = makeSectionChapterIndex(book.id, book.sha256, built);
+                setChapterIndex(builtIndex);
+                chapterTracker.current.counts = new Map(builtIndex.chapters.map(entry => [
+                  `section:${entry.locator.section ?? entry.index}`, entry.chars,
+                ]));
+                await saveChapterIndex(builtIndex);
+                if (book.totalChars !== builtIndex.totalChars) await updateBookMeta(book.id, { totalChars: builtIndex.totalChars });
+              } catch { /* index building is best effort; reading still works */ }
+            })();
+          }
         }
         if (!signal.aborted) setReady(true);
       } catch (err) {
@@ -2821,6 +2944,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     } catch { setError('无法删除标注'); }
   };
   const jump = (target: string) => {
+    jumpGuardRef.current = performance.now() + 1200;
     changeQuote(null);
     if (target.startsWith('txt:')) {
       const pre = textView.current;
@@ -2926,6 +3050,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     } catch { setMenuNotice('无法删除书签'); }
   };
   const seekTo = async (percent: number) => {
+    jumpGuardRef.current = performance.now() + 1200;
     const fraction = Math.max(0, Math.min(1, percent / 100));
     const pre = textView.current;
     if (pre) { pre.scrollTop = fraction * Math.max(0, pre.scrollHeight - pre.clientHeight); return; }
@@ -2996,6 +3121,39 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
     : (fonts.some(font => font.family === settings.fontFamily) ? settings.fontFamily : 'serif');
   const panelTitle = panel === 'search' ? '书内搜索' : panel === 'compose' ? '写笔记'
     : (READER_TABS.find(([key]) => key === panel)?.[1] ?? '显示');
+  const tocMeta = useMemo<TocMetaMap>(() => {
+    const out: TocMetaMap = {};
+    const totalPages = book.format === 'txt' ? txtPages?.total ?? null : locationPages;
+    const approximate = book.format !== 'pdf' && book.format !== 'cbz';
+    const pageAt = (fraction: number): number | null => totalPages
+      ? Math.max(1, Math.min(totalPages, Math.ceil(fraction * totalPages)))
+      : null;
+    if (chapterIndex) {
+      if (book.format === 'txt') {
+        for (const entry of chapterIndex.chapters) {
+          out[`txt:${entry.locator.offset ?? 0}`] = {
+            chars: entry.chars, page: pageAt(entry.startFraction), approximate: true,
+          };
+        }
+      } else {
+        for (const item of flattenToc(toc)) {
+          if (!item.href) continue;
+          const resolved = view.current?.resolveNavigation(item.href);
+          if (!resolved) continue;
+          const entry = chapterIndex.chapters[resolved.index];
+          if (!entry) continue;
+          out[item.href] = { chars: entry.chars, page: pageAt(entry.startFraction), approximate };
+        }
+      }
+    } else if (book.format === 'pdf' || book.format === 'cbz') {
+      for (const item of flattenToc(toc)) {
+        if (!item.href) continue;
+        const resolved = view.current?.resolveNavigation(item.href);
+        if (resolved) out[item.href] = { chars: null, page: resolved.index + 1, approximate: false };
+      }
+    }
+    return out;
+  }, [book.format, chapterIndex, locationPages, toc, txtPages?.total]);
   return <div className={`reader-shell theme-${effectiveTheme}${settings.eink || effectiveTheme === 'eink' ? ' eink' : ''}${chromeHidden ? ' immersive' : ''}${fixedLayout ? ' fixed-layout' : ''}${pageHeaderCovered ? ' header-covered' : ''}`}>
     <header className="reader-bar" hidden={chromeHidden}>
       <button className="icon-button" onClick={() => void close()} aria-label="返回书架"><Icon name="back" size={22} /></button>
@@ -3047,6 +3205,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
             {panel === 'search' && <BookSearch pre={textView.current} view={view.current?.isFixedLayout ? null : view.current}
               search={view.current?.isFixedLayout ? searchFixed : undefined}
               jump={anchor => {
+                jumpGuardRef.current = performance.now() + 1200;
                 setPanel(null);
                 changeQuote(null);
                 if (textView.current) revealText(textView.current, anchor);
@@ -3061,13 +3220,14 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
                 <button type="button" className="secondary" disabled={!noteText.trim() || saving} onClick={async () => { await saveMark('note'); setPanel(null); }}>保存笔记</button>
               </div>
             </div>}
-            {panel === 'toc' && <div className="reader-tab-content">{toc.length ? <Contents items={toc} current={currentHref} jump={href => { setFootnotePopup(null); void jump(href); setPanel(null); }} /> : <p className="reader-hint">这本书没有目录。</p>}</div>}
+            {panel === 'toc' && <div className="reader-tab-content">{toc.length ? <Contents items={toc} current={currentHref} jump={href => { setFootnotePopup(null); void jump(href); setPanel(null); }} meta={tocMeta} /> : <p className="reader-hint">这本书没有目录。</p>}</div>}
             {panel === 'notes' && <div className="reader-tab-content">
               <div className="reader-tab-actions"><button type="button" className="secondary" onClick={() => setPanel('compose')}>写笔记</button><button type="button" className="secondary" onClick={() => void toggleBookmark()}>{currentBookmark ? '移除当前书签' : '添加当前书签'}</button></div>
               <h4>书签 · {bookmarks.length}</h4>
               {!bookmarks.length ? <p className="reader-hint">还没有书签。</p> : [...bookmarks].reverse().map(b => <article key={b.id} className="tool-item reader-mark">
                 <button type="button" disabled={!b.cfi && !b.locator && book.format !== 'txt'} onClick={() => {
                   setPanel(null);
+                  jumpGuardRef.current = performance.now() + 1200;
                   const pre = textView.current;
                   if (pre) { changeQuote(null); pre.scrollTop = b.fraction * (pre.scrollHeight - pre.clientHeight); }
                   else if (b.locator) { changeQuote(null); void view.current?.goTo(b.locator.page).catch(() => setError('无法跳转到书签')); }
@@ -3082,6 +3242,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
               {!annotations.length ? <p className="reader-hint">还没有划线或想法。</p> : [...annotations].reverse().map(a => <article className="tool-item reader-mark" key={a.id}>
                 <button type="button" disabled={!a.cfi && !a.locator && book.format !== 'txt'} onClick={() => {
                   setPanel(null);
+                  jumpGuardRef.current = performance.now() + 1200;
                   const pre = textView.current;
                   if (pre) { changeQuote(null); revealText(pre, a.cfi, a.percent); }
                   else if (a.locator) { changeQuote(null); void view.current?.goTo(a.locator.page).catch(() => setError('无法跳转到标注位置')); }
@@ -3100,7 +3261,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
               <div className="reader-time-estimate" role="group" aria-label="阅读时间估计">
                 <div><span>已读</span><strong>{timeEstimate ? formatDuration(timeEstimate.read) : '计算中…'}</strong></div>
                 <div><span>预计还需</span><strong>{!timeEstimate ? '计算中…' : timeEstimate.remaining == null ? '继续阅读后估算' : timeEstimate.remaining <= 0 ? '即将读完' : formatDuration(timeEstimate.remaining)}</strong></div>
-                <small>按当前进度和阅读速度估算</small>
+                <small>{fixedLayout ? '固定版式按进度估算' : '按当前进度和阅读速度估算'}</small>
               </div>
             </div>}
             {panel === 'display' && <div className="reader-tab-content">

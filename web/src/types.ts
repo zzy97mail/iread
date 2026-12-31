@@ -34,6 +34,19 @@ export interface Book {
   source?: 'local' | 'server';
   /** Per-book reader theme override; inherited from global settings when unset or 'inherit'. */
   readerTheme?: ReaderSettings['theme'] | 'inherit';
+  /** Explicit reread state for a book already marked finished. */
+  rereading?: boolean;
+  rereadStartedAt?: number;
+  rereadCount?: number;
+  rereadOrigin?: ProgressSnapshot;
+}
+
+export interface ProgressSnapshot {
+  fraction: number;
+  cfi?: string;
+  index?: number;
+  location?: number;
+  percent?: number;
 }
 
 export type ShelfMixedItem =
@@ -115,6 +128,33 @@ export interface ReadingSession {
   deleted?: boolean;
   dirty?: boolean;
   hlc?: string;
+}
+
+export interface ChapterIndexEntry {
+  index: number;
+  label?: string;
+  chars: number;
+  locator: { href?: string; section?: number; offset?: number };
+  startFraction: number;
+}
+
+/** Derived from the book file; cached locally for progress and TOC metadata. */
+export interface BookChapterIndex {
+  bookId: string;
+  sha256: string;
+  version: number;
+  totalChars: number;
+  chapters: ChapterIndexEntry[];
+  updatedAt: number;
+}
+
+export interface ChapterPageMap {
+  key: string;
+  bookId: string;
+  sha256: string;
+  layoutSignature: string;
+  pages: Record<number, number | null>;
+  updatedAt: number;
 }
 
 export interface UserInfo {

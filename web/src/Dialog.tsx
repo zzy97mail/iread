@@ -20,9 +20,15 @@ type PromptOptions = {
   inputType?: 'text' | 'password';
   danger?: boolean;
 };
+type ChooseOptions = {
+  title: string;
+  message?: string;
+  cancelText?: string;
+  options: { value: string; label: string; hint?: string; danger?: boolean }[];
+};
 type Request = {
-  kind: 'confirm' | 'prompt' | 'choice';
-  options: ConfirmOptions | PromptOptions;
+  kind: 'confirm' | 'prompt' | 'choice' | 'choose';
+  options: ConfirmOptions | PromptOptions | ChooseOptions;
   resolve: (value: string | boolean | null | ConfirmChoice) => void;
 };
 
@@ -57,6 +63,12 @@ export function confirmDialogChoice(options: ConfirmOptions): Promise<ConfirmCho
 export function promptDialog(options: PromptOptions): Promise<string | null> {
   return new Promise(resolve => {
     if (!open({ kind: 'prompt', options, resolve: value => resolve(typeof value === 'string' ? value : null) })) resolve(null);
+  });
+}
+
+export function chooseDialog(options: ChooseOptions): Promise<string | null> {
+  return new Promise(resolve => {
+    if (!open({ kind: 'choose', options, resolve: value => resolve(typeof value === 'string' ? value : null) })) resolve(null);
   });
 }
 
@@ -99,12 +111,15 @@ export function DialogHost() {
   if (!request) return null;
   const isPrompt = request.kind === 'prompt';
   const isChoice = request.kind === 'choice';
+  const isChoose = request.kind === 'choose';
   const confirm = request.options as ConfirmOptions;
   const prompt = request.options as PromptOptions;
+  const choose = request.options as ChooseOptions;
   const danger = !!confirm.danger;
   const confirmText = confirm.confirmText ?? (isPrompt ? '确定' : danger ? '删除' : '确定');
-  const cancelText = confirm.cancelText ?? '取消';
-  const message = confirm.message;
+  const cancelText = (isChoose ? choose.cancelText : confirm.cancelText) ?? '取消';
+  const message = isChoose ? choose.message : confirm.message;
+  const title = isChoose ? choose.title : confirm.title;
 
   const submit = () => {
     if (isPrompt) {
@@ -114,7 +129,7 @@ export function DialogHost() {
     } else if (isChoice) close({ confirmed: true, checked: !!checkboxRef.current?.checked });
     else close(true);
   };
-  const cancel = () => close(isPrompt ? null : isChoice ? { confirmed: false, checked: false } : false);
+  const cancel = () => close(isPrompt || isChoose ? null : isChoice ? { confirmed: false, checked: false } : false);
 
   return <dialog
     ref={dialogRef}
@@ -124,13 +139,13 @@ export function DialogHost() {
     onCancel={event => { event.preventDefault(); cancel(); }}
     onMouseDown={event => { if (event.target === dialogRef.current) cancel(); }}
   >
-    <h2 id="dialog-title">{confirm.title}</h2>
+    <h2 id="dialog-title">{title}</h2>
     {message && <p id="dialog-message" className="dialog-message">{message}</p>}
-    {confirm.checkbox && !isPrompt && <label className="dialog-check">
+    {confirm.checkbox && !isPrompt && !isChoose && <label className="dialog-check">
       <input ref={checkboxRef} type="checkbox" defaultChecked={confirm.checkbox.checked} />
       <span>{confirm.checkbox.label}</span>
     </label>}
-    {isPrompt && <input
+    {!isChoose && isPrompt && <input
       className="dialog-input"
       type={prompt.inputType ?? 'text'}
       aria-label={prompt.title}
@@ -140,9 +155,22 @@ export function DialogHost() {
       onChange={event => { valueRef.current = event.target.value; }}
       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submit(); } }}
     />}
+    {isChoose && <div className="dialog-choices">
+      {choose.options.map((option, index) => <button
+        key={option.value}
+        type="button"
+        className={`dialog-choice${option.danger ? ' danger' : ''}`}
+        aria-label={option.label}
+        data-autofocus={index === 0 ? true : undefined}
+        onClick={() => close(option.value)}
+      >
+        <strong>{option.label}</strong>
+        {option.hint && <small>{option.hint}</small>}
+      </button>)}
+    </div>}
     <div className="dialog-actions">
       <button type="button" className="dialog-cancel" onClick={cancel}>{cancelText}</button>
-      <button type="button" className={`dialog-confirm${danger ? ' danger' : ''}`} data-autofocus onClick={submit}>{confirmText}</button>
+      {!isChoose && <button type="button" className={`dialog-confirm${danger ? ' danger' : ''}`} data-autofocus onClick={submit}>{confirmText}</button>}
     </div>
   </dialog>;
 }

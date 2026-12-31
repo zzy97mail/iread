@@ -511,7 +511,7 @@ function AnnualReport({ year, years, books, sessions, dates, goals, onYear, onCl
   </section>;
 }
 
-export function Stats({ books, goals, onOpenSettings, initialReportYear, onReportOpened }: { books: Book[]; goals?: ReadingGoalSettings; onOpenSettings?: () => void; initialReportYear?: number | null; onReportOpened?: () => void }) {
+export function Stats({ books, goals, onOpenSettings, initialReportYear, onReportOpened, initialBookId, onBookOpened }: { books: Book[]; goals?: ReadingGoalSettings; onOpenSettings?: () => void; initialReportYear?: number | null; onReportOpened?: () => void; initialBookId?: string | null; onBookOpened?: () => void }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStats>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
@@ -525,6 +525,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     setReportYear(initialReportYear);
     onReportOpened?.();
   }, [initialReportYear, onReportOpened]);
+  useEffect(() => {
+    if (!initialBookId) return;
+    setDetailId(initialBookId);
+    onBookOpened?.();
+  }, [initialBookId, onBookOpened]);
   const [configOpen, setConfigOpen] = useState(false);
   const [managerOpen, setManagerOpen] = useState(false);
   const [managerSelected, setManagerSelected] = useState<Set<string>>(new Set());
@@ -641,7 +646,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const current = range === 'all' ? all : dates.get(range === 'month' ? monthKey : selected) ?? period();
   const hourBuckets = Array.from({ length: 6 }, (_, index) => hours.slice(index * 4, index * 4 + 4).reduce((sum, value) => sum + value, 0));
   const detail = detailId ? all.books.get(detailId) : undefined;
-  const detailTitle = books.find(book => book.id === detailId)?.title || '书架外的书籍';
+  const detailBook = books.find(book => book.id === detailId);
+  const detailTitle = detailBook?.title || '书架外的书籍';
+  const detailFixed = detailBook?.format === 'pdf' || detailBook?.format === 'cbz';
   const dayRows = [...dates].filter(([key]) => key.length === 10).sort(([a], [b]) => a.localeCompare(b));
   const dayBookRows = (item?: Period) => item ? [...item.books]
     .filter(([, book]) => book.seconds > 0)
@@ -931,10 +938,15 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <div className="rs-row"><h2>{detailTitle}</h2><button className="rs-link" onClick={() => setDetailId('')}>收起</button></div>
       <div className="rs-detail-grid">
         <div><span>累计时长</span><strong>{formatDuration(detail.seconds)}</strong></div>
-        <div><span>阅读字数</span><strong>{formatCount(detail.chars)} 字</strong></div>
-        <div><span>阅读速度</span><strong>{bookSpeed(detail) == null ? '—' : `${bookSpeed(detail)} 字/分钟`}</strong></div>
+        <div><span>阅读字数</span><strong>{detailFixed ? '—' : `${formatCount(detail.chars)} 字`}</strong></div>
+        <div><span>阅读速度</span><strong>{detailFixed || bookSpeed(detail) == null ? '—' : `${bookSpeed(detail)} 字/分钟`}</strong></div>
         <div><span>笔记</span><strong>{bookNotes.get(detailId) ?? 0} 条</strong></div>
+        <div><span>全书字数</span><strong>{detailBook?.totalChars ? `${formatCount(detailBook.totalChars)} 字` : '—'}</strong></div>
+        <div><span>当前进度</span><strong>{Math.round((progressMap.get(detailId) ?? 0) * 100)}%</strong></div>
+        {detailBook?.rereading && <div><span>阅读轮次</span><strong>二刷中</strong></div>}
+        {!!detailBook?.rereadCount && <div><span>二刷完成</span><strong>{detailBook.rereadCount} 次</strong></div>}
       </div>
+      {detailFixed && <p className="rs-caption">固定版式只记录时长、进度和笔记，不支持按章节统计字数与速度。</p>}
     </section>}
 
     <section className="rs-panel rs-hours-panel" aria-label="阅读时段" hidden={!visibleModules.hours}>
@@ -1085,7 +1097,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <summary>统计说明</summary>
       <p>只记录正文可见时长。切到后台、打开目录或工具时暂停；默认连续 2 分钟无操作后暂停，翻页、滚动或触摸正文会恢复。时长是估算值，多台设备同时阅读会分别累计。</p>
       <p>时长按已保存的阅读记录累加，移出书架后保留历史时长。每天或每本书累计满 1 分钟，才计入阅读天数或累计阅读书籍。今天未满 1 分钟时，连续阅读从昨天算起。</p>
-      <p>阅读字数按阅读进度和书籍字数估算，含重读；阅读速度只统计满 1 分钟且字数大于 0 的会话，使用总字数除以总时长加权计算。星期和时段按会话开始时间归属。</p>
+      <p>阅读字数按读完章节累计，二刷期间允许同一章节再次累计；普通打开已读完书籍不重复累计字数。阅读速度使用有字数会话的总字数除以总时长加权计算，不要求满 1 分钟；固定版式不计字数与速度。星期和时段按会话开始时间归属。</p>
       <p>日历按阅读记录中的日期归类，日期下方显示当天阅读分钟数，每个日期格按书籍显示横向柱；同一本书在相邻日期会跨日期格连成一条横柱，换周后另起一行。排行百分比为该书在所选范围内的时长占比。</p>
       <p>热力图显示当前年份每天的阅读时长；颜色越深代表当天阅读越久。笔记只统计未删除的划线、高亮和独立想法，书签另计。</p>
     </details>

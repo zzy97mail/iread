@@ -77,3 +77,24 @@ dialog.dialog-panel:focus { outline: none; }
 
 .dialog-check { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; color: var(--text); font-size: 14px; line-height: 1.45; }
 .dialog-check input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); }
+
+/* Two-action prompt used by the finished-book reread choice. */
+.dialog-choices { display: grid; gap: 10px; margin-top: 18px; }
+.dialog-choice {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--text);
+  text-align: left;
+  font-size: 15px;
+}
+.dialog-choice strong { font-weight: 600; }
+.dialog-choice small { color: var(--text-2); font-size: 12px; line-height: 1.5; }
+@media (hover: hover) { .dialog-choice:hover { border-color: var(--line-strong); background: var(--surface); } }
+.dialog-choice.danger { color: var(--danger); }
+.theme-eink .dialog-choice { border: 1px solid #000; background: #fff; color: #000; }
+.theme-eink .dialog-choice small { color: #333; }

@@ -2,7 +2,7 @@
 // is completed; speed is words divided by reading time.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, openShelf } from './test-browser.mjs';
+import { launchBrowser, openShelf, revealReader } from './test-browser.mjs';
 
 const baseURL = process.env.IREAD_TEST_URL;
 assert.equal(new URL(baseURL).hostname, '127.0.0.1');
@@ -115,6 +115,25 @@ try {
     });
   }, epubId);
   assert.equal(epubChars, 69, 'EPUB sections accumulate their text character counts');
+  // The EPUB TOC also shows per-section words and a layout page.
+  await page.locator('.book-card').filter({ hasText: 'iRead smoke fixture' }).first().locator('.cover').click();
+  await page.locator('foliate-view').waitFor();
+  await page.locator('.reader-loading').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !!document.querySelector('foliate-view')?.lastLocation);
+  await revealReader(page);
+  await page.getByRole('tab', { name: '目录', exact: true }).click();
+  await page.waitForFunction(() => {
+    const button = [...document.querySelectorAll('.reader-toc button')].find(item => item.getAttribute('aria-label') === 'One');
+    return !!button && /36 字/.test(button.textContent || '');
+  });
+  const one = page.getByRole('button', { name: 'One', exact: true });
+  const two = page.getByRole('button', { name: 'Two', exact: true });
+  assert.match(await one.innerText(), /36 字/);
+  assert.match(await two.innerText(), /33 字/);
+  assert.match(await one.innerText(), /P\d+/, 'EPUB TOC shows page');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => history.back());
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: chapter word count and reading speed');

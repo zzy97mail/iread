@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReaderSettings, ReadingSession, SyncMeta } from '../types';
+import type { Annotation, Book, BookChapterIndex, Bookmark, ChapterPageMap, Collection, FontEntry, Progress, ProgressSnapshot, ReaderSettings, ReadingSession, SyncMeta } from '../types';
 import type { BookFormat, BookStatus } from '../types';
 import { countChineseChars, decodeText, nextHlc, randomId, sha256Hex, SUPPORTED_FORMATS } from './util';
 import { extractBookMetadata } from './metadata';
@@ -23,6 +23,8 @@ export class IReadDB extends Dexie {
   meta!: Table<SyncMeta, string>;
   fonts!: Table<FontEntry, string>;
   collections!: Table<Collection, string>;
+  bookChapters!: Table<BookChapterIndex, string>;
+  bookChapterPages!: Table<ChapterPageMap, string>;
 
   constructor(name: string) {
     super(name);
@@ -38,6 +40,10 @@ export class IReadDB extends Dexie {
     this.version(2).stores({
       fonts: 'id, name, addedAt, deleted, dirty',
       collections: 'id, name, updatedAt, deleted, dirty',
+    });
+    this.version(3).stores({
+      bookChapters: 'bookId, sha256, updatedAt',
+      bookChapterPages: 'key, bookId, sha256, layoutSignature, updatedAt',
     });
   }
 }
@@ -397,6 +403,8 @@ export async function deleteBook(id: string) {
   if (!book) return;
   await db.books.update(id, { deleted: true, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
   await db.files.delete(id);
+  await db.bookChapters.delete(id);
+  await db.bookChapterPages.where('bookId').equals(id).delete();
 }
 
 /** Permanently remove a book and its local notes, bookmarks, history and file. Tombstones keep other devices in sync. */
@@ -448,7 +456,7 @@ export async function mergeBookRecords(sourceIds: string[], targetId: string) {
 }
 
 export async function purgeBook(id: string, keepRecords = false) {
-  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions], async () => {
+  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions, db.bookChapters, db.bookChapterPages], async () => {
     const now = Date.now();
     if (await db.books.get(id)) await db.books.update(id, { deleted: true, dirty: true, hlc: nextHlc(), updatedAt: now });
     if (!keepRecords) {
@@ -465,6 +473,8 @@ export async function purgeBook(id: string, keepRecords = false) {
       }
     }
     await db.files.delete(id);
+    await db.bookChapters.delete(id);
+    await db.bookChapterPages.where('bookId').equals(id).delete();
   });
 }
 
@@ -489,6 +499,69 @@ export async function setBookStatus(id: string, status: BookStatus) {
 
 export async function updateBookMeta(id: string, patch: Partial<Book>) {
   await db.books.update(id, { ...patch, updatedAt: Date.now(), dirty: true, hlc: nextHlc() });
+}
+
+export async function getChapterIndex(bookId: string): Promise<BookChapterIndex | undefined> {
+  return db.bookChapters.get(bookId);
+}
+
+export async function saveChapterIndex(index: BookChapterIndex): Promise<void> {
+  await db.bookChapters.put({ ...index, updatedAt: Date.now() });
+}
+
+export async function getChapterPageMap(key: string): Promise<ChapterPageMap | undefined> {
+  return db.bookChapterPages.get(key);
+}
+
+export async function saveChapterPageMap(map: ChapterPageMap): Promise<void> {
+  await db.bookChapterPages.put({ ...map, updatedAt: Date.now() });
+}
+
+function snapshotProgress(progress: Progress | undefined): ProgressSnapshot {
+  if (!progress) return { fraction: 0 };
+  return {
+    fraction: progress.fraction, cfi: progress.cfi, index: progress.index,
+    location: progress.location, percent: progress.percent,
+  };
+}
+
+/** Start a finished book's explicit reread without changing its finished status. */
+export async function startReread(id: string): Promise<Book | undefined> {
+  const now = Date.now();
+  const origin = snapshotProgress(await db.progress.get(id));
+  await db.transaction('rw', [db.books, db.progress], async () => {
+    await db.progress.put({ bookId: id, fraction: 0, index: 0, percent: 0, updatedAt: now, dirty: true, hlc: nextHlc() });
+    await db.books.update(id, {
+      rereading: true, rereadStartedAt: now, rereadOrigin: origin,
+      dirty: true, updatedAt: now, hlc: nextHlc(),
+    });
+  });
+  return db.books.get(id);
+}
+
+/** Leave an active reread and restore the saved original progress. */
+export async function exitReread(id: string): Promise<Book | undefined> {
+  const book = await db.books.get(id);
+  if (!book?.rereading) return book;
+  const origin = book.rereadOrigin ?? { fraction: 0 };
+  const now = Date.now();
+  await db.transaction('rw', [db.books, db.progress], async () => {
+    await db.progress.put({ bookId: id, ...origin, updatedAt: now, dirty: true, hlc: nextHlc() });
+    await db.books.update(id, { rereading: false, rereadOrigin: undefined, dirty: true, updatedAt: now, hlc: nextHlc() });
+  });
+  return db.books.get(id);
+}
+
+/** Finish an active reread without touching the finished date or yearly count. */
+export async function finishReread(id: string): Promise<Book | undefined> {
+  const book = await db.books.get(id);
+  if (!book?.rereading) return book;
+  const now = Date.now();
+  await db.books.update(id, {
+    rereading: false, rereadOrigin: undefined, rereadCount: (book.rereadCount ?? 0) + 1,
+    dirty: true, updatedAt: now, hlc: nextHlc(),
+  });
+  return db.books.get(id);
 }
 
 export async function getProgress(bookId: string): Promise<Progress | undefined> {
@@ -570,10 +643,11 @@ export async function getMeta(key: string): Promise<string | undefined> {
 export async function clearAllLocalData() {
   // Dexie 4's typed overloads support at most five variadic tables; use the
   // array form for the full set of tables instead.
-  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions, db.meta, db.fonts, db.collections], async () => {
+  await db.transaction('rw', [db.books, db.files, db.progress, db.annotations, db.bookmarks, db.sessions, db.meta, db.fonts, db.collections, db.bookChapters, db.bookChapterPages], async () => {
     await Promise.all([
       db.books.clear(), db.files.clear(), db.progress.clear(), db.annotations.clear(),
       db.bookmarks.clear(), db.sessions.clear(), db.meta.clear(), db.fonts.clear(), db.collections.clear(),
+      db.bookChapters.clear(), db.bookChapterPages.clear(),
     ]);
   });
 }

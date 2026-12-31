@@ -42,8 +42,8 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
   }, []);
 
   const readingBooks = books
-    .filter(book => !book.deleted && book.status !== 'finished' &&
-      (book.status === 'reading' || (progress.get(book.id) ?? 0) > 0))
+    .filter(book => !book.deleted && (book.rereading || (book.status !== 'finished' &&
+      (book.status === 'reading' || (progress.get(book.id) ?? 0) > 0))))
     .sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt));
   const dateLabel = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
   const year = new Date().getFullYear();
@@ -69,9 +69,10 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
     <section className="home-reading" aria-label="正在阅读">
       {readingBooks.length ? <div className="home-reading-scroll">
         {readingBooks.map(book => <button key={book.id} type="button" className="home-book-card" onClick={() => onOpen(book)}
-          aria-label={`继续阅读《${book.title}》`}>
+          aria-label={`${book.rereading ? '继续二刷' : '继续阅读'}《${book.title}》`}>
           <span className="home-book-cover">
             {book.cover ? <img src={book.cover} alt="" /> : <span>{book.title.slice(0, 1)}</span>}
+            {book.rereading && <span className="home-reread-badge">二刷</span>}
           </span>
         </button>)}
       </div> : <div className="home-reading-empty">
