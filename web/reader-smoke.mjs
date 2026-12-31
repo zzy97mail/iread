@@ -69,7 +69,7 @@ try {
   // A center tap reveals the top bar and the bottom menu together.
   const menu = page.locator('.reader-menu');
   const bar = page.locator('.reader-bar');
-  const touchBox = await page.locator('.txt-reader').boundingBox();
+  const touchBox = await page.locator('.txt-reader-scroll').boundingBox();
   assert.ok(touchBox);
   await page.touchscreen.tap(touchBox.x + touchBox.width / 2, touchBox.y + touchBox.height / 2);
   await menu.waitFor();
@@ -105,19 +105,19 @@ try {
   await more.waitFor({ state: 'hidden' });
 
   // A center tap while the menu is open closes both parts again; page chrome stays.
-  const textBox = await page.locator('.txt-reader').boundingBox();
+  const textBox = await page.locator('.txt-reader-scroll').boundingBox();
   assert.ok(textBox);
-  const scrollBeforeCenter = await page.locator('.txt-reader').evaluate(element => element.scrollTop);
+  const scrollBeforeCenter = await page.locator('.txt-reader-scroll').evaluate(element => element.scrollTop);
   await page.mouse.click(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2);
   await bar.waitFor({ state: 'hidden' });
   await menu.waitFor({ state: 'hidden' });
   await page.locator('.reader-page-header').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('.txt-reader').evaluate(element => element.scrollTop), scrollBeforeCenter, 'closing the menu does not turn a page');
+  assert.equal(await page.locator('.txt-reader-scroll').evaluate(element => element.scrollTop), scrollBeforeCenter, 'closing the menu does not turn a page');
   await page.waitForTimeout(450);
   // A tap just inside the center safe zone opens the menu, never flips the page.
   await page.touchscreen.tap(textBox.x + textBox.width * 0.32, textBox.y + textBox.height / 2);
   await menu.waitFor();
-  assert.equal(await page.locator('.txt-reader').evaluate(element => element.scrollTop), scrollBeforeCenter, 'center-zone tap does not flip a page');
+  assert.equal(await page.locator('.txt-reader-scroll').evaluate(element => element.scrollTop), scrollBeforeCenter, 'center-zone tap does not flip a page');
   await page.mouse.click(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2);
   await menu.waitFor({ state: 'hidden' });
   await page.waitForTimeout(220);
@@ -167,7 +167,7 @@ try {
   assert.match(await timeEstimate.innerText(), /按当前进度和阅读速度估算/);
   await setRange(menu.getByLabel('阅读进度'), 50);
   await page.waitForFunction(() => parseInt(document.querySelector('.reader-progress')?.textContent || '0', 10) > 0);
-  assert.ok(await page.locator('.txt-reader').evaluate(element => element.scrollTop > 0), 'progress slider seeks the TXT reader');
+  assert.ok(await page.locator('.txt-reader-scroll').evaluate(element => element.scrollTop > 0), 'progress slider seeks the TXT reader');
 
   // More settings use custom selects and configure the page header/footer live.
   await menu.getByRole('tab', { name: '更多设置', exact: true }).click();

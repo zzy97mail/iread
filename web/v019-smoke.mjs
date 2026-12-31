@@ -116,7 +116,7 @@ try {
   assert.equal((await readBook()).books[0].rereading ?? false, false, 'continue keeps original state');
   // Reading a finished book without choosing 二刷 keeps the old progress but
   // does not add chapter words a second time.
-  await page.locator('.txt-reader').evaluate(element => {
+  await page.locator('.txt-reader-scroll').evaluate(element => {
     element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
     element.dispatchEvent(new Event('scroll'));
   });
@@ -132,7 +132,7 @@ try {
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
   await page.waitForTimeout(1300);
   assert.equal((await readBook()).books[0].rereading, true, 'reread state is active');
-  await page.locator('.txt-reader').evaluate(element => {
+  await page.locator('.txt-reader-scroll').evaluate(element => {
     element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
     element.dispatchEvent(new Event('scroll'));
   });
@@ -172,7 +172,7 @@ try {
   await rereadAgain.getByRole('button', { name: '从第一章二刷', exact: true }).click();
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
-  await page.locator('.txt-reader').evaluate(element => {
+  await page.locator('.txt-reader-scroll').evaluate(element => {
     element.scrollTop = element.scrollHeight;
     element.dispatchEvent(new Event('scroll'));
   });

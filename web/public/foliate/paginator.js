@@ -442,6 +442,7 @@ export class Paginator extends HTMLElement {
     #vertical = false
     #rtl = false
     #margin = 0
+    #marginalRenderer
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
@@ -513,10 +514,19 @@ export class Paginator extends HTMLElement {
             grid-row: 2;
             overflow: hidden;
         }
-        :host([flow="scrolled"]) #container {
+        :host([flow="scrolled"]) #container,
+        #top.scrolled #container {
             grid-column: 1 / -1;
-            grid-row: 1 / -1;
+            grid-row: 2;
             overflow: auto;
+        }
+        #top.scrolled #header {
+            grid-column: 1 / -1;
+            grid-row: 1;
+        }
+        #top.scrolled #footer {
+            grid-column: 1 / -1;
+            grid-row: 3;
         }
         #header {
             grid-column: 3 / 4;
@@ -645,6 +655,7 @@ export class Paginator extends HTMLElement {
             case 'max-block-size':
             case 'max-column-count':
                 this.#top.style.setProperty('--_' + name, value)
+                if (name === 'margin') this.render()
                 break
             case 'max-inline-size':
                 // needs explicit `render()` as it doesn't necessarily resize
@@ -689,6 +700,7 @@ export class Paginator extends HTMLElement {
         this.#vertical = vertical
         this.#rtl = rtl
         this.#top.classList.toggle('vertical', vertical)
+        this.#top.classList.toggle('scrolled', this.getAttribute('flow') === 'scrolled')
 
         // set background to `doc` background
         // this is needed because the iframe does not fill the whole element
@@ -729,12 +741,21 @@ export class Paginator extends HTMLElement {
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
             const columnWidth = maxInlineSize
-
-            this.heads = null
-            this.feet = null
-            this.#header.replaceChildren()
-            this.#footer.replaceChildren()
-
+            const marginalDivisor = 1
+            const marginalStyle = {
+                gridTemplateColumns: 'repeat(1, minmax(0, 1fr))',
+                gap: '0px',
+                direction: this.bookDir === 'rtl' ? 'rtl' : 'ltr',
+            }
+            Object.assign(this.#header.style, marginalStyle)
+            Object.assign(this.#footer.style, marginalStyle)
+            const heads = makeMarginals(marginalDivisor, 'head')
+            const feet = makeMarginals(marginalDivisor, 'foot')
+            this.heads = heads.map(el => el.children[0])
+            this.feet = feet.map(el => el.children[0])
+            this.#header.replaceChildren(...heads)
+            this.#footer.replaceChildren(...feet)
+            this.#renderMarginals()
             return { flow, margin, gap, columnWidth }
         }
 
@@ -758,6 +779,7 @@ export class Paginator extends HTMLElement {
         this.feet = feet.map(el => el.children[0])
         this.#header.replaceChildren(...heads)
         this.#footer.replaceChildren(...feet)
+        this.#renderMarginals()
 
         return { height, width, margin, gap, columnWidth }
     }
@@ -799,6 +821,25 @@ export class Paginator extends HTMLElement {
     }
     get pages() {
         return Math.round(this.viewSize / this.size)
+    }
+    setMarginalRenderer(renderer) {
+        this.#marginalRenderer = renderer
+        this.#renderMarginals()
+    }
+    refreshMarginals() {
+        this.#renderMarginals()
+    }
+    #renderMarginals() {
+        if (!this.#marginalRenderer) return
+        const hasView = !!this.#view
+        this.#marginalRenderer({
+            heads: this.heads ?? [],
+            feet: this.feet ?? [],
+            page: hasView ? this.page : 0,
+            pages: hasView ? this.pages : 0,
+            index: this.#index,
+            scrolled: this.scrolled,
+        })
     }
     scrollBy(dx, dy) {
         const delta = this.#vertical ? dy : dx
@@ -972,10 +1013,10 @@ export class Paginator extends HTMLElement {
         if (this.scrolled) detail.fraction = this.start / this.viewSize
         else if (this.pages > 0) {
             const { page, pages } = this
-            this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
             detail.fraction = (page - 1) / (pages - 2)
             detail.size = 1 / (pages - 2)
         }
+        this.#renderMarginals()
         this.dispatchEvent(new CustomEvent('relocate', { detail }))
     }
     async #display(promise) {

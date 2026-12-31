@@ -30,7 +30,7 @@ try {
   await page.waitForTimeout(1800);
   // Crossing into chapter two completes chapter one; its counted characters
   // are far larger than a zero-progress estimate.
-  await page.locator('.txt-reader').evaluate(element => {
+  await page.locator('.txt-reader-scroll').evaluate(element => {
     element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
     element.dispatchEvent(new Event('scroll'));
   });
@@ -83,6 +83,24 @@ try {
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
   await page.waitForFunction(() => !!document.querySelector('foliate-view')?.lastLocation);
   await page.waitForTimeout(900);
+  await page.waitForFunction(() => {
+    const renderer = document.querySelector('foliate-view')?.renderer;
+    return renderer?.heads?.[0]?.textContent?.trim() && renderer?.feet?.[0]?.textContent?.trim();
+  });
+  const pageChrome = await page.evaluate(() => {
+    const renderer = document.querySelector('foliate-view')?.renderer;
+    return {
+      margin: Number.parseFloat(renderer?.getAttribute('margin') ?? '0'),
+      header: renderer?.heads?.[0]?.textContent?.trim() ?? '',
+      footer: renderer?.feet?.[0]?.textContent?.trim() ?? '',
+      oldHeader: document.querySelectorAll('.reader-page-header').length,
+      oldFooter: document.querySelectorAll('.reader-page-footer').length,
+    };
+  });
+  assert.ok(pageChrome.margin > 0, 'reflowable page margins reserve space for in-page chrome');
+  assert.ok(pageChrome.header && pageChrome.footer, 'page header/footer are rendered inside the paginator');
+  assert.equal(pageChrome.oldHeader, 0, 'no separate EPUB page header component remains');
+  assert.equal(pageChrome.oldFooter, 0, 'no separate EPUB page footer component remains');
   for (let attempt = 0; attempt < 8; attempt++) {
     const atEnd = await page.evaluate(() => {
       const view = document.querySelector('foliate-view');

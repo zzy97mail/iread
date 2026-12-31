@@ -8,11 +8,14 @@
   --reader-hover: rgba(0, 0, 0, .04);
   --accent: #0066cc;
   --accent-600: #005bb5;
+  --iread-page-chrome-font: 12px;
+  --iread-page-chrome-height: 26px;
   display: flex;
   flex-direction: column;
   position: relative;
   height: 100dvh;
   padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
   overflow: hidden;
   background: var(--reader-bg);
   color: var(--reader-fg);
@@ -121,12 +124,21 @@
 
 .reader-body { position: relative; flex: 1; height: auto; min-height: 0; display: flex; }
 .reader-canvas { flex: 1; min-width: 0; height: 100%; min-height: 0; position: relative; }
-.txt-reader {
+.txt-reader-scroll {
   width: 100%;
   height: 100%;
+  overflow: auto;
+  background: transparent;
+  overscroll-behavior: contain;
+}
+.txt-reader-scroll > .reader-page-header { position: sticky; top: 0; z-index: 2; min-height: var(--iread-page-chrome-height); }
+.txt-reader-scroll > .reader-page-footer { position: sticky; bottom: 0; z-index: 2; min-height: var(--iread-page-chrome-height); }
+.txt-reader {
+  width: 100%;
+  height: auto;
   margin: 0;
   padding: var(--reader-margin-top, 28px) var(--reader-margin, 24px) var(--reader-margin-bottom, 32px);
-  overflow: auto;
+  overflow: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: transparent;
@@ -397,7 +409,7 @@
   line-height: 1.5;
 }
 .reader-page-header { padding-top: 5px; }
-.reader-page-footer { padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
+.reader-page-footer { padding-bottom: 5px; }
 .reader-page-header span, .reader-page-footer span {
   flex: 1;
   min-width: 0;
@@ -665,6 +677,7 @@
 .reader-menu .reader-mark button + button { color: var(--reader-muted); }
 
 @media (max-width: 760px) {
+  .reader-shell { --iread-page-chrome-font: 10px; --iread-page-chrome-height: 23px; }
   .reader-bar { height: 52px; padding: 0 4px; gap: 2px; }
   .reader-bar .icon-button { position: relative; width: 34px; height: 34px; min-width: 34px; }
   .reader-bar .icon-button::before { content: ''; position: absolute; inset: -5px; }
@@ -772,10 +785,6 @@
 
 /* Page header, content and footer share one transform for page turns. */
 .reader-page { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; will-change: transform; }
-
-/* On a chapter head-image page the header row itself must leave the layout,
- * otherwise the iframe is clipped below it and the image cannot cover the top. */
-.reader-shell.header-covered .reader-page-header { display: none; }
 
 .reader-time-estimate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--reader-line); border-radius: 10px; }
 .reader-time-estimate > div { display: grid; gap: 3px; min-width: 0; }

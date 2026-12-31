@@ -75,14 +75,19 @@ export function paintMarks(pre: HTMLPreElement, marks: Annotation[]) {
   }
 }
 
-export function revealText(pre: HTMLPreElement, anchor: string, fraction = 0) {
+export function revealText(pre: HTMLPreElement, anchor: string, fraction = 0, scroller: HTMLElement = pre, topInset = 0) {
   const range = rangeAt(pre, anchor);
   CSS.highlights?.delete('iread-match');
   if (!range) {
-    pre.scrollTop = fraction * (pre.scrollHeight - pre.clientHeight);
+    const rangeHeight = Math.max(0, pre.scrollHeight - Math.max(1, scroller.clientHeight - topInset));
+    scroller.scrollTop = fraction * rangeHeight;
     return;
   }
   const rect = range.getClientRects()[0];
-  if (rect) pre.scrollTop += rect.top - pre.getBoundingClientRect().top - pre.clientHeight / 3;
+  if (rect) {
+    const visibleHeight = Math.max(1, scroller.clientHeight - topInset);
+    const viewTop = scroller === pre ? pre.getBoundingClientRect().top : scroller.getBoundingClientRect().top + topInset;
+    scroller.scrollTop += rect.top - viewTop - visibleHeight / 3;
+  }
   if (CSS.highlights) CSS.highlights.set('iread-match', new Highlight(range));
 }

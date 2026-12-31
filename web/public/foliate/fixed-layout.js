@@ -30,7 +30,7 @@ const getViewport = (doc, viewport) => {
 }
 
 export class FixedLayout extends HTMLElement {
-    static observedAttributes = ['zoom']
+    static observedAttributes = ['zoom', 'margin']
     #root = this.attachShadow({ mode: 'closed' })
     #observer = new ResizeObserver(() => this.#render())
     #spreads
@@ -43,6 +43,12 @@ export class FixedLayout extends HTMLElement {
     #center
     #side
     #zoom
+    #stage
+    #head
+    #foot
+    heads
+    feet
+    #marginalRenderer
     constructor() {
         super()
 
@@ -52,10 +58,41 @@ export class FixedLayout extends HTMLElement {
             width: 100%;
             height: 100%;
             display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        #stage {
+            flex: 1;
+            min-height: 0;
+            display: flex;
             justify-content: center;
             align-items: center;
             overflow: auto;
-        }`)
+        }
+        #head, #foot {
+            flex: 0 0 auto;
+            width: 100%;
+            height: var(--fxl-margin, 0px);
+            display: flex;
+            align-items: center;
+            overflow: hidden;
+        }
+        #head > div, #foot > div { width: 100%; min-width: 0; }`)
+        this.#stage = document.createElement('div')
+        this.#stage.id = 'stage'
+        this.#head = document.createElement('div')
+        this.#head.id = 'head'
+        const headContent = document.createElement('div')
+        headContent.setAttribute('part', 'head')
+        this.#head.append(headContent)
+        this.#foot = document.createElement('div')
+        this.#foot.id = 'foot'
+        const footContent = document.createElement('div')
+        footContent.setAttribute('part', 'foot')
+        this.#foot.append(footContent)
+        this.#root.append(this.#head, this.#stage, this.#foot)
+        this.heads = [headContent]
+        this.feet = [footContent]
 
         this.#observer.observe(this)
     }
@@ -64,6 +101,10 @@ export class FixedLayout extends HTMLElement {
             case 'zoom':
                 this.#zoom = value !== 'fit-width' && value !== 'fit-page'
                     ? parseFloat(value) : value
+                this.#render()
+                break
+            case 'margin':
+                this.style.setProperty('--fxl-margin', value)
                 this.#render()
                 break
         }
@@ -85,7 +126,7 @@ export class FixedLayout extends HTMLElement {
         iframe.setAttribute('sandbox', 'allow-same-origin')
         iframe.setAttribute('scrolling', 'no')
         iframe.setAttribute('part', 'filter')
-        this.#root.append(element)
+        this.#stage.append(element)
         if (!src) return { blank: true, element, iframe }
         return new Promise(resolve => {
             iframe.addEventListener('load', () => {
@@ -107,7 +148,7 @@ export class FixedLayout extends HTMLElement {
         const left = this.#left ?? {}
         const right = this.#center ?? this.#right ?? {}
         const target = side === 'left' ? left : right
-        const { width, height } = this.getBoundingClientRect()
+        const { width, height } = this.#stage.getBoundingClientRect()
         const portrait = this.spread !== 'both' && this.spread !== 'portrait'
             && height > width
         this.#portrait = portrait
@@ -162,9 +203,10 @@ export class FixedLayout extends HTMLElement {
             transform(left)
             transform(right)
         }
+        this.#renderMarginals()
     }
     async #showSpread({ left, right, center, side }) {
-        this.#root.replaceChildren()
+        this.#stage.replaceChildren()
         this.#left = null
         this.#right = null
         this.#center = null
@@ -243,6 +285,17 @@ export class FixedLayout extends HTMLElement {
             return arr
         }, [{}])
     }
+    setMarginalRenderer(renderer) {
+        this.#marginalRenderer = renderer
+        this.#renderMarginals()
+    }
+    refreshMarginals() {
+        this.#renderMarginals()
+    }
+    #renderMarginals() {
+        if (!this.#marginalRenderer) return
+        this.#marginalRenderer({ heads: this.heads, feet: this.feet })
+    }
     get index() {
         const spread = this.#spreads[this.#index]
         const section = spread?.center ?? (this.#side === 'left'
@@ -306,7 +359,7 @@ export class FixedLayout extends HTMLElement {
         if (!s) return this.goToSpread(this.#index - 1, this.rtl ? 'left' : 'right', 'page')
     }
     getContents() {
-        return Array.from(this.#root.querySelectorAll('iframe'), frame => ({
+        return Array.from(this.#stage.querySelectorAll('iframe'), frame => ({
             doc: frame.contentDocument,
             // TODO: index, overlayer
         }))

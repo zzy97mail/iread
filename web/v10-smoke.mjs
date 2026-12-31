@@ -111,7 +111,7 @@ try {
   await page.locator('.note-item[data-color="rose"] .note-locate').click();
   await page.locator('.txt-reader').waitFor();
   await page.waitForFunction(() => CSS.highlights.get('iread-match')?.size === 1);
-  const scrolled = await page.locator('.txt-reader').evaluate(pre => pre.scrollTop);
+  const scrolled = await page.locator('.txt-reader-scroll').evaluate(scroller => scroller.scrollTop);
   assert.ok(scrolled > 0, 'reader scrolled to the annotation position');
   const revealed = await page.evaluate(() => {
     const pre = document.querySelector('.txt-reader');

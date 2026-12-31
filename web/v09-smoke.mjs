@@ -116,9 +116,9 @@ try {
   const family = await page.locator('.txt-reader').evaluate(el => getComputedStyle(el).fontFamily);
   assert.match(family, /iRead-/, 'custom font applied to txt reader');
   // tap-to-turn: click right area scrolls down; center tap reveals chrome
-  const box = await page.locator('.txt-reader').boundingBox();
+  const box = await page.locator('.txt-reader-scroll').boundingBox();
   await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2);
-  await page.waitForFunction(() => document.querySelector('.txt-reader').scrollTop > 0);
+  await page.waitForFunction(() => document.querySelector('.txt-reader-scroll').scrollTop > 0);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.getByRole('button', { name: '返回书架' }).waitFor({ state: 'visible' });
   assert.equal(await page.locator('.reader-bar').isVisible(), true, 'center tap reveals toolbar');

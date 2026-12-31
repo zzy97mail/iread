@@ -32,8 +32,30 @@ import { shareCard } from './lib/shareCard';
 import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
+import { paintPageChromeSlot, pageChromeConfigured, pageChromeMargin, pageChromeSnapshot, type PageChromeSnapshot } from './lib/pageChrome';
 import { applyUpdate, useUpdateState } from './lib/update';
 import { applyAuthStatusBarColor, applyReaderStatusBarColor, applyShellStatusBarColor } from './lib/themeColor';
+
+type MarginalDetail = { heads?: HTMLElement[]; feet?: HTMLElement[] };
+type MarginalRenderer = {
+  heads?: HTMLElement[];
+  feet?: HTMLElement[];
+  setMarginalRenderer?: (renderer: (detail: MarginalDetail) => void) => void;
+  refreshMarginals?: () => void;
+};
+
+function paintMarginals(renderer: MarginalRenderer | null | undefined, chrome: PageChromeSnapshot) {
+  for (const slot of renderer?.heads ?? []) paintPageChromeSlot(slot, chrome.header, chrome.headerVisible);
+  for (const slot of renderer?.feet ?? []) paintPageChromeSlot(slot, chrome.footer, chrome.footerVisible);
+}
+
+function txtScrollMetrics(scroller: HTMLElement, pre: HTMLPreElement, header: HTMLElement | null, footer: HTMLElement | null) {
+  const headerHeight = header?.offsetHeight ?? 0;
+  const footerHeight = footer?.offsetHeight ?? 0;
+  const viewportHeight = Math.max(1, scroller.clientHeight - headerHeight - footerHeight);
+  const range = Math.max(0, pre.scrollHeight - viewportHeight);
+  return { viewportHeight, range, pages: Math.max(1, Math.ceil(pre.scrollHeight / viewportHeight)) };
+}
 
 type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'storage' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -2241,7 +2263,7 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   // The page frame fills the screen; the reading margin is applied inside the
   // page content, so page-turn animation clips at the screen edge, not early.
   el.renderer.setAttribute('gap', '0%');
-  el.renderer.setAttribute('margin', '0px');
+  el.renderer.setAttribute('margin', pageChromeConfigured(settings) ? `${pageChromeMargin(window.innerWidth)}px` : '0px');
   el.renderer.setAttribute('max-inline-size', '100vw');
   // Reflowable books use one page in portrait and a two-page spread in landscape.
   el.renderer.setAttribute('max-column-count', String(eink ? 1 : window.innerWidth > window.innerHeight ? 2 : 1));
@@ -2302,6 +2324,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<FoliateView | null>(null);
   const textView = useRef<HTMLPreElement | null>(null);
+  const txtScrollRef = useRef<HTMLDivElement | null>(null);
+  const txtHeaderRef = useRef<HTMLDivElement | null>(null);
+  const txtFooterRef = useRef<HTMLDivElement | null>(null);
+  const chromeRef = useRef<PageChromeSnapshot>(pageChromeSnapshot(['', '', ''], ['', '', ''], false, false));
   // Jump target requested when opening from "我的笔记"; applied once after the book is ready.
   const initialAnchor = useRef(anchor);
   const location = useRef('');
@@ -2374,7 +2400,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const [chapterLabel, setChapterLabel] = useState('');
   const [sectionInfo, setSectionInfo] = useState<{ current: number; total: number } | null>(null);
   const [fixedLayout, setFixedLayout] = useState(false);
-  const [pageHeaderCovered, setPageHeaderCovered] = useState(false);
   const [quote, setQuote] = useState<SelectionQuote | null>(null);
   const [selectionView, setSelectionView] = useState<CustomSelectionView | null>(null);
   const [selectionCopied, setSelectionCopied] = useState(false);
@@ -2595,9 +2620,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     const { signal } = controller;
     const edgeGuardedDocs = new WeakSet<Document>();
     const appearance = appearanceRef.current;
-    setPageHeaderCovered(false);
     const persist = (fraction: number, cfi?: string, index?: number) => {
-      if (signal.aborted) return;
+      if (signal.aborted || closingRef.current) return;
       const value = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
       location.current = cfi ?? '';
       setProgress(value);
@@ -2633,13 +2657,25 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           pre.className = 'txt-reader';
           pre.textContent = contents;
           applyTxtAppearance(pre, appearance);
+          const scroll = document.createElement('div');
+          scroll.className = 'txt-reader-scroll';
+          const header = document.createElement('div');
+          header.className = 'reader-page-header';
+          header.setAttribute('aria-hidden', 'true');
+          const footer = document.createElement('div');
+          footer.className = 'reader-page-footer';
+          footer.setAttribute('aria-hidden', 'true');
+          scroll.append(header, pre, footer);
+          txtScrollRef.current = scroll;
+          txtHeaderRef.current = header;
+          txtFooterRef.current = footer;
           if (isCustomFontFamily(appearance.fontFamily)) {
             const css = await fontFaceCss(appearance.fontFamily);
             const face = document.createElement('style');
             face.dataset.ireadFont = '1';
             face.textContent = css;
-            container.replaceChildren(face, pre);
-          } else container.replaceChildren(pre);
+            container.replaceChildren(face, scroll);
+          } else container.replaceChildren(scroll);
           const chapters = parseTxtChapters(contents);
           const index = cachedIndex ?? makeTxtChapterIndex(book.id, book.sha256, contents);
           chapterTracker.current.counts = new Map(index.chapters.map(entry => [
@@ -2704,10 +2740,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             txtSuppressClick = txtSuppressClick || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12 || performance.now() - press.at > 650;
           }, { signal });
           pre.addEventListener('pointercancel', () => { cancelTxtLongPress(); txtPress = null; txtSuppressClick = true; }, { signal });
-          pre.addEventListener('click', (event) => {
+          scroll.addEventListener('click', (event) => {
             if (txtSuppressClick) { txtSuppressClick = false; return; }
             if (performance.now() < backdropGuardRef.current) return;
-            const rect = pre.getBoundingClientRect();
+            const rect = scroll.getBoundingClientRect();
             const ratio = (event.clientX - rect.left) / rect.width;
             if (txtPopupDismissed) {
               txtPopupDismissed = false;
@@ -2716,25 +2752,26 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             }
             if (ratio >= 0.3 && ratio <= 0.7) { toggleChromeRef.current(); return; }
             if (!appearanceRef.current.tapToTurn || document.getSelection()?.toString().trim()) return;
-            if (ratio < 0.3) pre.scrollTop -= pre.clientHeight * 0.9;
-            else if (ratio > 0.7) pre.scrollTop += pre.clientHeight * 0.9;
+            const metrics = txtScrollMetrics(scroll, pre, header, footer);
+            if (ratio < 0.3) scroll.scrollTop -= metrics.viewportHeight * 0.9;
+            else if (ratio > 0.7) scroll.scrollTop += metrics.viewportHeight * 0.9;
           }, { signal });
-          pre.scrollTop = (saved?.fraction ?? 0) * (pre.scrollHeight - pre.clientHeight);
+          const initialMetrics = txtScrollMetrics(scroll, pre, header, footer);
+          scroll.scrollTop = (saved?.fraction ?? 0) * initialMetrics.range;
           const jumpTo = initialAnchor.current;
           if (jumpTo) {
-            if (jumpTo.cfi) revealText(pre, jumpTo.cfi, jumpTo.fraction ?? saved?.fraction ?? 0);
-            else if (jumpTo.fraction != null) pre.scrollTop = jumpTo.fraction * (pre.scrollHeight - pre.clientHeight);
+            if (jumpTo.cfi) revealText(pre, jumpTo.cfi, jumpTo.fraction ?? saved?.fraction ?? 0, scroll, header.offsetHeight);
+            else if (jumpTo.fraction != null) scroll.scrollTop = jumpTo.fraction * initialMetrics.range;
           }
-          const initialFraction = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
+          const initialFraction = Math.min(1, Math.max(0, scroll.scrollTop / Math.max(1, initialMetrics.range)));
           syncChapter(initialFraction, false);
           chapterTracker.current.tracking = true;
-          const initialPages = Math.max(1, Math.ceil(pre.scrollHeight / Math.max(1, pre.clientHeight)));
-          setTxtPages({ current: Math.min(initialPages, Math.floor(initialFraction * (initialPages - 1)) + 1), total: initialPages });
+          setTxtPages({ current: Math.min(initialMetrics.pages, Math.floor(initialFraction * (initialMetrics.pages - 1)) + 1), total: initialMetrics.pages });
           setProgress(initialFraction);
-          pre.addEventListener('scroll', () => {
-            const f = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
-            const pages = Math.max(1, Math.ceil(pre.scrollHeight / Math.max(1, pre.clientHeight)));
-            setTxtPages({ current: Math.min(pages, Math.floor(f * (pages - 1)) + 1), total: pages });
+          scroll.addEventListener('scroll', () => {
+            const metrics = txtScrollMetrics(scroll, pre, header, footer);
+            const f = Math.min(1, Math.max(0, scroll.scrollTop / Math.max(1, metrics.range)));
+            setTxtPages({ current: Math.min(metrics.pages, Math.floor(f * (metrics.pages - 1)) + 1), total: metrics.pages });
             persist(f);
             syncChapter(f);
           }, { passive: true, signal });
@@ -2749,40 +2786,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           await el.open(new File([blob], `${book.title}.${book.format}`, { type: blob.type }));
           if (signal.aborted) { disposeView(el); return; }
           view.current = el;
-          // Swipe page turns are animated inside the paginator. Move the
-          // fixed page chrome by the same horizontal delta so header/footer
-          // travel with the page instead of staying frozen.
-          const swipeChrome = { base: null as number | null, raf: 0, endTimer: 0 };
-          const chromeNodes = () => {
-            const shell = el.closest('.reader-shell');
-            return shell ? Array.from(shell.querySelectorAll<HTMLElement>('.reader-page-header, .reader-page-footer')) : [];
-          };
-          const paintSwipeChrome = () => {
-            if (swipeChrome.base == null) return;
-            const delta = (el.renderer.start ?? swipeChrome.base) - swipeChrome.base;
-            for (const node of chromeNodes()) node.style.transform = delta ? `translateX(${-delta}px)` : '';
-          };
-          const tickSwipeChrome = () => {
-            paintSwipeChrome();
-            swipeChrome.raf = swipeChrome.base != null ? requestAnimationFrame(tickSwipeChrome) : 0;
-          };
-          const beginSwipeChrome = () => {
-            if (swipeChrome.base != null) return;
-            swipeChrome.base = el.renderer.start ?? 0;
-            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
-            swipeChrome.endTimer = 0;
-            if (!swipeChrome.raf) swipeChrome.raf = requestAnimationFrame(tickSwipeChrome);
-          };
-          const endSwipeChrome = () => {
-            swipeChrome.base = null;
-            if (swipeChrome.raf) window.cancelAnimationFrame(swipeChrome.raf);
-            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
-            swipeChrome.raf = 0;
-            swipeChrome.endTimer = 0;
-            for (const node of chromeNodes()) node.style.transform = '';
-          };
           setToc(el.book.toc ?? []);
           await applyFoliateAppearance(el, appearance);
+          const marginalRenderer = el.renderer as unknown as MarginalRenderer;
+          marginalRenderer.setMarginalRenderer?.(() => paintMarginals(marginalRenderer, chromeRef.current));
           el.addEventListener('load', event => {
             const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
             currentDoc.current = doc;
@@ -2801,26 +2808,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             const remarkBleedHeader = () => {
               if (signal.aborted) return;
               markLargeImagePage(doc);
-              const hasBleed = doc.documentElement.classList.contains('iread-bleed-header');
-              setPageHeaderCovered(hasBleed && (el.renderer.page ?? 1) <= 1);
-              if (hasBleed && (el.renderer.page ?? 1) <= 1 && el.renderer.getAttribute('flow') !== 'scrolled') {
-                const headerHeight = (el.closest('.reader-shell')?.querySelector('.reader-page-header') as HTMLElement | null)
-                  ?.getBoundingClientRect().height ?? 0;
-                const view = doc.defaultView;
-                for (const image of doc.querySelectorAll<HTMLElement>('.iread-bleed-image')) {
-                  const rect = image.getBoundingClientRect();
-                  if (!rect.height || !view) continue;
-                  const current = Number.parseFloat(view.getComputedStyle(image).marginTop) || 0;
-                  const delta = -headerHeight - rect.top;
-                  if (Math.abs(delta) > .5) {
-                    image.style.setProperty('margin-top', `${current + delta}px`, 'important');
-                  }
-                }
-              }
             };
             markLargeImagePage(doc);
-            setPageHeaderCovered(doc.documentElement.classList.contains('iread-bleed-header')
-              && (el.renderer.page ?? 1) <= 1);
             // Chapter head images are often decoded after the section load
             // event. Mark the page again once the image is actually available.
             requestAnimationFrame(remarkBleedHeader);
@@ -3006,7 +2995,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           };
           el.addEventListener('create-overlay', redraw, { signal });
           el.addEventListener('relocate', event => {
-            endSwipeChrome();
             const { fraction, cfi, section, tocItem, location } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem; location?: { current?: number; total?: number } }>).detail;
             if (location?.total) setLocationPages(location.total);
             if (section) {
@@ -3018,8 +3006,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             setChapterLabel(tocItem?.label ?? '');
             setSectionInfo(section ? { current: section.current, total: section.total } : null);
             setCurrentHref(tocItem?.href ?? '');
-            const bleedHeader = currentDoc.current?.documentElement.classList.contains('iread-bleed-header');
-            setPageHeaderCovered(!!bleedHeader && (el.renderer.page ?? 1) <= 1);
             persist(fraction ?? (section ? section.current / Math.max(section.total, 1) : 0), cfi, section?.current);
           }, { signal });
           await el.init({ lastLocation: saved?.cfi, showTextStart: true });
@@ -3033,22 +3019,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           const prevPage = el.prev.bind(el);
           el.next = () => turnPage('next', nextPage);
           el.prev = () => turnPage('prev', prevPage);
-          const swipeRenderer = el.renderer as unknown as {
-            scrollBy?: (dx: number, dy: number) => void;
-            snap?: (vx: number, vy: number) => void;
-          };
-          const rawScrollBy = swipeRenderer.scrollBy?.bind(swipeRenderer);
-          if (rawScrollBy) swipeRenderer.scrollBy = (dx, dy) => {
-            beginSwipeChrome();
-            rawScrollBy(dx, dy);
-          };
-          const rawSnap = swipeRenderer.snap?.bind(swipeRenderer);
-          if (rawSnap) swipeRenderer.snap = (vx, vy) => {
-            beginSwipeChrome();
-            rawSnap(vx, vy);
-            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
-            swipeChrome.endTimer = window.setTimeout(endSwipeChrome, 1200);
-          };
           // A paginator render writes inline sizes on images. Clear the
           // max-width of the chapter head image after every render.
           const clearBleedImageWidths = () => {
@@ -3115,6 +3085,9 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
       view.current = null;
       currentDoc.current = null;
       textView.current = null;
+      txtScrollRef.current = null;
+      txtHeaderRef.current = null;
+      txtFooterRef.current = null;
       container.replaceChildren();
     };
   }, [book, interact, resetChapterTracker]);
@@ -3122,8 +3095,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     if (!ready) return;
     const current = appearanceRef.current;
     const pre = textView.current;
-    if (pre) {
-      const fraction = pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight);
+    const scroller = txtScrollRef.current;
+    if (pre && scroller) {
+      const metrics = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+      const fraction = Math.min(1, Math.max(0, scroller.scrollTop / Math.max(1, metrics.range)));
       applyTxtAppearance(pre, current);
       const hostElement = host.current;
       if (hostElement) {
@@ -3139,7 +3114,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
         })().catch(() => undefined);
       }
       requestAnimationFrame(() => {
-        pre.scrollTop = fraction * Math.max(0, pre.scrollHeight - pre.clientHeight);
+        const next = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+        scroller.scrollTop = fraction * next.range;
       });
     } else if (view.current) {
       void applyFoliateAppearance(view.current, current).catch(() => undefined);
@@ -3164,18 +3140,20 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   }, [ready]);
   const close = async () => {
     if (closingRef.current) return;
+    closingRef.current = true;
     const pre = textView.current;
-    if (pre) {
-      const fraction = Math.max(0, Math.min(1, pre.scrollTop / Math.max(1, pre.scrollHeight - pre.clientHeight)));
+    const scroller = txtScrollRef.current;
+    if (pre && scroller) {
+      const metrics = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+      const fraction = Math.max(0, Math.min(1, scroller.scrollTop / Math.max(1, metrics.range)));
       // The last scroll event can still be queued when the user taps Back.
       if (Math.abs(fraction - progress) > 0.00001) {
         pending.current = pending.current.then(() => saveProgress(book.id, { fraction, percent: fraction }));
       }
     }
     try { await pending.current; }
-    catch { pending.current = Promise.resolve(); setError('无法完整保存进度，请再次返回书架'); return; }
-    try { await clock.finish(); } catch { setError('无法完整保存阅读记录，请再次返回书架'); return; }
-    closingRef.current = true;
+    catch { pending.current = Promise.resolve(); closingRef.current = false; setError('无法完整保存进度，请再次返回书架'); return; }
+    try { await clock.finish(); } catch { closingRef.current = false; setError('无法完整保存阅读记录，请再次返回书架'); return; }
     onClose();
   };
   const bookmark = async () => {
@@ -3317,7 +3295,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
       if (!pre) return;
       const offset = Number(target.slice(4));
       const total = Math.max(1, pre.textContent?.length ?? 1);
-      pre.scrollTop = (offset / total) * (pre.scrollHeight - pre.clientHeight);
+      const scroller = txtScrollRef.current;
+      if (!scroller) return;
+      const metrics = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+      scroller.scrollTop = (offset / total) * metrics.range;
       return;
     }
     if (target.startsWith('pdf:')) {
@@ -3419,7 +3400,12 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     jumpGuardRef.current = performance.now() + 1200;
     const fraction = Math.max(0, Math.min(1, percent / 100));
     const pre = textView.current;
-    if (pre) { pre.scrollTop = fraction * Math.max(0, pre.scrollHeight - pre.clientHeight); return; }
+    const scroller = txtScrollRef.current;
+    if (pre && scroller) {
+      const metrics = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+      scroller.scrollTop = fraction * metrics.range;
+      return;
+    }
     try { await view.current?.goToFraction(fraction); } catch { setMenuNotice('无法跳转到该进度'); }
   };
   const changeBookTheme = async (value: ReaderSettings['theme'] | 'inherit') => {
@@ -3445,6 +3431,20 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const footerParts = [settings.pageFooter.left, settings.pageFooter.center, settings.pageFooter.right].map(pageToken);
   const headerVisible = settings.pageHeader.show && headerParts.some(Boolean);
   const footerVisible = settings.pageFooter.show && footerParts.some(Boolean);
+  chromeRef.current = pageChromeSnapshot(headerParts as [string, string, string], footerParts as [string, string, string], headerVisible, footerVisible);
+  useEffect(() => {
+    const renderer = view.current?.renderer as unknown as MarginalRenderer | undefined;
+    renderer?.refreshMarginals?.();
+    if (txtHeaderRef.current) paintPageChromeSlot(txtHeaderRef.current, headerParts as [string, string, string], headerVisible);
+    if (txtFooterRef.current) paintPageChromeSlot(txtFooterRef.current, footerParts as [string, string, string], footerVisible);
+  }, [headerVisible, footerVisible, headerParts.join('\u001f'), footerParts.join('\u001f'), ready]);
+  useEffect(() => {
+    const renderer = view.current?.renderer as unknown as HTMLElement | undefined;
+    if (!renderer) return;
+    const margin = headerVisible || footerVisible ? pageChromeMargin(window.innerWidth) : 0;
+    const value = `${margin}px`;
+    if (renderer.getAttribute('margin') !== value) renderer.setAttribute('margin', value);
+  }, [headerVisible, footerVisible, ready]);
   const einkTurns = useRef(0);
   const flash = () => {
     if (!(settings.eink || settings.theme === 'eink') || settings.einkRefreshEvery <= 0) return;
@@ -3456,8 +3456,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const nav = (dir: 'prev' | 'next') => {
     changeQuote(null);
     const pre = textView.current;
-    if (pre) pre.scrollTop += (dir === 'prev' ? -1 : 1) * pre.clientHeight * 0.9;
-    else void view.current?.[dir]().catch(() => setError('无法翻页'));
+    const scroller = txtScrollRef.current;
+    if (pre && scroller) {
+      const metrics = txtScrollMetrics(scroller, pre, txtHeaderRef.current, txtFooterRef.current);
+      scroller.scrollTop += (dir === 'prev' ? -1 : 1) * metrics.viewportHeight * 0.9;
+    } else void view.current?.[dir]().catch(() => setError('无法翻页'));
     if (settings.eink || settings.theme === 'eink') {
       einkTurns.current += 1;
       if (settings.einkRefreshEvery > 0 && einkTurns.current % settings.einkRefreshEvery === 0) flash();
@@ -3519,7 +3522,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     }
     return out;
   }, [book.format, chapterIndex, locationPages, toc, txtPages?.total]);
-  return <div className={`reader-shell theme-${effectiveTheme}${settings.eink || effectiveTheme === 'eink' ? ' eink' : ''}${chromeHidden ? ' immersive' : ''}${fixedLayout ? ' fixed-layout' : ''}${pageHeaderCovered ? ' header-covered' : ''}`}>
+  return <div className={`reader-shell theme-${effectiveTheme}${settings.eink || effectiveTheme === 'eink' ? ' eink' : ''}${chromeHidden ? ' immersive' : ''}${fixedLayout ? ' fixed-layout' : ''}`}
+    style={{ '--iread-page-chrome-padding': `${settings.margin}px` } as React.CSSProperties}>
     <header className="reader-bar" hidden={chromeHidden}>
       <button className="icon-button" onClick={() => void close()} aria-label="返回书架"><Icon name="back" size={22} /></button>
       <div className="reader-bar-spacer" />
@@ -3545,9 +3549,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
       </div>
     </>}
     <div className="reader-page" ref={pageRef}>
-    {headerVisible && <div className="reader-page-header" aria-hidden="true">
-      {headerParts.map((text, index) => <span key={index} className={index === 0 ? 'left' : index === 1 ? 'center' : 'right'}>{text}</span>)}
-    </div>}
     <div className="reader-body">
       <div ref={host} className="reader-canvas" style={settings.brightness < 100 ? { filter: `brightness(${settings.brightness}%)` } : undefined} />
       {(!ready || error) && <div className="reader-loading" role={error ? 'alert' : 'status'}>{error || '正在加载书籍…'}</div>}
@@ -3573,7 +3574,10 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
                 jumpGuardRef.current = performance.now() + 1200;
                 setPanel(null);
                 changeQuote(null);
-                if (textView.current) revealText(textView.current, anchor);
+                if (textView.current) {
+                  const scroller = txtScrollRef.current;
+                  if (scroller) revealText(textView.current, anchor, 0, scroller, txtHeaderRef.current?.offsetHeight ?? 0);
+                }
                 else void jump(anchor);
               }} />}
             {panel === 'compose' && <div className="reader-compose">
@@ -3594,7 +3598,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
                   setPanel(null);
                   jumpGuardRef.current = performance.now() + 1200;
                   const pre = textView.current;
-                  if (pre) { changeQuote(null); pre.scrollTop = b.fraction * (pre.scrollHeight - pre.clientHeight); }
+                  if (pre && txtScrollRef.current) {
+                    changeQuote(null);
+                    const metrics = txtScrollMetrics(txtScrollRef.current, pre, txtHeaderRef.current, txtFooterRef.current);
+                    txtScrollRef.current.scrollTop = b.fraction * metrics.range;
+                  }
                   else if (b.locator) { changeQuote(null); void view.current?.goTo(b.locator.page).catch(() => setError('无法跳转到书签')); }
                   else if (b.cfi) void jump(b.cfi);
                 }}>{b.text || `${Math.round(b.fraction * 100)}%`}</button>
@@ -3609,7 +3617,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
                   setPanel(null);
                   jumpGuardRef.current = performance.now() + 1200;
                   const pre = textView.current;
-                  if (pre) { changeQuote(null); revealText(pre, a.cfi, a.percent); }
+                  if (pre) {
+                    changeQuote(null);
+                    const scroller = txtScrollRef.current;
+                    if (scroller) revealText(pre, a.cfi, a.percent ?? 0, scroller, txtHeaderRef.current?.offsetHeight ?? 0);
+                  }
                   else if (a.locator) { changeQuote(null); void view.current?.goTo(a.locator.page).catch(() => setError('无法跳转到标注位置')); }
                   else if (a.cfi) { changeQuote(null); void jump(a.cfi); }
                 }}>{a.text}</button>
@@ -3693,9 +3705,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
         </div>
       </>}
     </div>
-    {footerVisible && <div className="reader-page-footer" aria-hidden="true">
-      {footerParts.map((text, index) => <span key={index} className={index === 0 ? 'left' : index === 1 ? 'center' : 'right'}>{text}</span>)}
-    </div>}
     </div>
     <span className="reader-progress reader-progress-sr" role="status" aria-label="阅读进度">{Math.round(progress * 100)}%</span>
     {selectionView && <div className="custom-selection-layer">

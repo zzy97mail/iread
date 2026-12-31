@@ -36,8 +36,8 @@ export async function revealReader(page) {
       }));
     }).catch(() => {});
   } else {
-    const pre = page.locator('.txt-reader');
-    const box = await pre.boundingBox();
+    const scroller = page.locator('.txt-reader-scroll');
+    const box = await scroller.boundingBox();
     if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   }
   await bar.waitFor({ state: 'visible', timeout: 8000 });

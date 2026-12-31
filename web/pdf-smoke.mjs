@@ -34,8 +34,7 @@ try {
   await page.locator('.book-card .cover').click();
   await page.locator('foliate-view').waitFor();
   await waitPdf();
-  await page.locator('.reader-page-header').waitFor();
-  assert.match(await page.locator('.reader-page-header').innerText(), /第 1 页/, 'PDF header shows page number');
+  await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.heads?.[0]?.textContent?.includes('第 1 页'));
 
   // Select the text layer and create an underline/note mark.
   await page.evaluate(() => {
@@ -93,7 +92,7 @@ try {
   await page.locator('foliate-view').waitFor();
   await waitPdf();
   await hasMarks();
-  assert.match(await page.locator('.reader-page-header').innerText(), /第 1 页/, 'notes jump reopens PDF page');
+  await page.waitForFunction(() => document.querySelector('foliate-view')?.renderer?.heads?.[0]?.textContent?.includes('第 1 页'));
 
   assert.deepEqual(errors, [], 'no page errors');
   console.log('PASS: PDF page progress, marks, search, bookmark and notes jump');

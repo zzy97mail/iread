@@ -59,7 +59,7 @@ try {
   });
   await first.getByRole('button', { name: '划线', exact: true }).click();
   await first.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 1);
-  await first.locator('.txt-reader').evaluate(pre => { pre.scrollTop = 0; });
+  await first.locator('.txt-reader-scroll').evaluate(scroller => { scroller.scrollTop = 0; });
   await first.waitForFunction(() => document.querySelector('.reader-progress').textContent === '0%');
   await first.keyboard.press('PageDown');
   await first.waitForFunction(() => parseInt(document.querySelector('.reader-progress')?.textContent || '0') > 0);
