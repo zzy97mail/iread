@@ -782,30 +782,52 @@
 .reader-time-estimate strong { color: var(--reader-fg); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .reader-time-estimate > small { grid-column: 1 / -1; color: var(--reader-muted); font-size: 11px; }
 
-/* The library/Home page stays behind the reader during the opening animation. */
+
+
 .reader-layer {
   position: fixed;
   inset: 0;
   z-index: 9000;
 }
 .reader-layer.is-opening {
-  animation: reader-layer-reveal 1.05s ease both;
+  animation: reader-page-open 600ms cubic-bezier(.2, .8, .2, 1) both;
 }
-.app-shell-under-reader { pointer-events: none; }
-@keyframes reader-layer-reveal {
-  0%, 86% { opacity: 0; }
+.reader-layer.is-closing {
+  animation: reader-page-open 600ms cubic-bezier(.2, .8, .2, 1) both reverse;
+  pointer-events: none;
+}
+.reader-layer.is-book-anim {
+  overflow: hidden;
+  will-change: transform, opacity, border-radius;
+}
+@keyframes reader-page-open {
+  0%, 28% {
+    opacity: 0;
+    border-radius: 12px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, .12);
+    transform: translate(0, 0) scale(calc(var(--reader-page-sx) * .85), calc(var(--reader-page-sy) * .85));
+  }
+  48% {
+    opacity: 1;
+    border-radius: 12px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .18);
+    transform: translate(0, 0) scale(var(--reader-page-sx), var(--reader-page-sy));
+  }
+  94%, 100% {
+    opacity: 1;
+    border-radius: 0;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .22);
+    transform: translate(0, 0) scale(1);
+  }
+}
+.reader-layer.is-opening .reader-page-header,
+.reader-layer.is-opening .reader-page-footer {
+  animation: reader-page-chrome-in 600ms ease both;
+}
+@keyframes reader-page-chrome-in {
+  0%, 72% { opacity: 0; }
   100% { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reader-layer.is-opening { animation: none; opacity: 1; }
-}
-
-/* Page header/footer (the in-page reading toolbar) fade in after the page. */
-.reader-layer.is-opening .reader-page-header,
-.reader-layer.is-opening .reader-page-footer {
-  animation: reader-page-chrome-in 1s ease both;
-}
-@keyframes reader-page-chrome-in {
-  0%, 78% { opacity: 0; }
-  100% { opacity: 1; }
+  .reader-layer.is-opening, .reader-layer.is-closing { animation: none; }
 }

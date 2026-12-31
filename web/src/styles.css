@@ -1179,3 +1179,21 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 .delete-keep-records input { margin-top: 2px; accent-color: var(--accent); }
 .delete-scope-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .delete-scope-actions .primary.danger { background: var(--danger); color: #fff; }
+
+
+/* Shared-element press feedback on covers (100ms, GPU transform). */
+.book-card .cover,
+.home-book-card,
+.home-finished-book {
+  transition: transform 100ms ease, filter 100ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.book-card .cover:active,
+.home-book-card:active,
+.home-finished-book:active {
+  transform: scale(.96);
+  filter: brightness(1.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  .book-card .cover, .home-book-card, .home-finished-book { transition: none; }
+}

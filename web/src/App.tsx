@@ -11,6 +11,7 @@ import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
 import { Home } from './Home';
 import { BookOpenOverlay, type BookOpenOrigin } from './BookOpenOverlay';
+import { computeBookOpenLayout } from './bookOpenGeometry';
 import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText, textAnchor } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
@@ -79,7 +80,12 @@ export default function App() {
   const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator }; origin?: BookOpenOrigin } | null>(null);
   const [openingBook, setOpeningBook] = useState<{ book: Book; origin?: BookOpenOrigin } | null>(null);
   const [closingBook, setClosingBook] = useState<{ book: Book; origin?: BookOpenOrigin } | null>(null);
+  const [openingReady, setOpeningReady] = useState(false);
+  const [openingReversing, setOpeningReversing] = useState(false);
   const openingTimer = useRef<number | undefined>(undefined);
+  const openingFallbackTimer = useRef<number | undefined>(undefined);
+  const openingStarted = useRef(false);
+  const openingRequested = useRef(false);
   const closingTimer = useRef<number | undefined>(undefined);
   const pageRef = useRef(page); pageRef.current = page;
   const readingRef = useRef(reading); readingRef.current = reading;
@@ -109,7 +115,11 @@ export default function App() {
     goPage('settings');
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
-  useEffect(() => () => { if (openingTimer.current) window.clearTimeout(openingTimer.current); if (closingTimer.current) window.clearTimeout(closingTimer.current); }, []);
+  useEffect(() => () => {
+    if (openingTimer.current) window.clearTimeout(openingTimer.current);
+    if (openingFallbackTimer.current) window.clearTimeout(openingFallbackTimer.current);
+    if (closingTimer.current) window.clearTimeout(closingTimer.current);
+  }, []);
   useEffect(() => {
     if (!reading && !closingBook) return;
     const previous = document.body.style.overflow;
@@ -448,19 +458,29 @@ export default function App() {
       setSettings(saved);
     }).catch(() => setToast('设置保存失败'));
   };
-  const closeReader = () => {
-    const closed = reading;
-    if (!closed) return;
+  const beginOpeningAnimation = () => {
+    if (!openingRequested.current || openingStarted.current) return;
+    openingStarted.current = true;
+    setOpeningReady(true);
+    if (openingFallbackTimer.current) window.clearTimeout(openingFallbackTimer.current);
     if (openingTimer.current) window.clearTimeout(openingTimer.current);
+    openingTimer.current = window.setTimeout(() => {
+      setOpeningBook(null);
+      setOpeningReady(false);
+      openingStarted.current = false;
+      openingRequested.current = false;
+      // Some engines measure the transformed page while opening; restore the
+      // real layout once the transition is finished.
+      window.dispatchEvent(new Event('resize'));
+    }, 700);
+  };
+  const finalizeClose = (closed: NonNullable<typeof reading>) => {
+    setClosingBook(null);
     setOpeningBook(null);
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!closed.settings.eink && !reduced) {
-      setClosingBook({ book: closed.book, origin: closed.origin });
-      if (closingTimer.current) window.clearTimeout(closingTimer.current);
-      closingTimer.current = window.setTimeout(() => setClosingBook(null), 1050);
-    } else {
-      setClosingBook(null);
-    }
+    setOpeningReady(false);
+    setOpeningReversing(false);
+    openingStarted.current = false;
+    openingRequested.current = false;
     setReading(null);
     restorePageScroll(120);
     void (async () => {
@@ -475,6 +495,52 @@ export default function App() {
       } catch { /* closing the reader must still finish */ }
       await load();
     })();
+  };
+  const closeReader = () => {
+    const closed = reading;
+    if (!closed || closingBook || openingReversing) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (openingTimer.current) window.clearTimeout(openingTimer.current);
+    if (openingFallbackTimer.current) window.clearTimeout(openingFallbackTimer.current);
+    // If Back is pressed while the shared-element transition is running,
+    // reverse the actual running animations from their current progress.
+    if (openingBook && openingReady) {
+      const roots = [...document.querySelectorAll<HTMLElement>('.reader-layer, .book-open-overlay, .book-open-backdrop')];
+      const animations = document.getAnimations().filter(animation => {
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        if (!(target instanceof Element)) return false;
+        return roots.some(root => root === target || root.contains(target));
+      });
+      if (animations.length) {
+        setOpeningReversing(true);
+        let longest = 0;
+        for (const animation of animations) {
+          longest = Math.max(longest, Number(animation.currentTime) || 0);
+          animation.playbackRate = -1;
+          if (animation.playState === 'finished' || animation.playState === 'paused') animation.play();
+        }
+        if (closingTimer.current) window.clearTimeout(closingTimer.current);
+        closingTimer.current = window.setTimeout(() => finalizeClose(closed), Math.min(700, longest + 70));
+        return;
+      }
+    }
+    // If content was still loading there is no running transition to reverse.
+    if (openingBook && !openingReady) {
+      finalizeClose(closed);
+      return;
+    }
+    setOpeningBook(null);
+    setOpeningReady(false);
+    setOpeningReversing(false);
+    openingStarted.current = false;
+    openingRequested.current = false;
+    if (!closed.settings.eink && !reduced) {
+      setClosingBook({ book: closed.book, origin: closed.origin });
+      if (closingTimer.current) window.clearTimeout(closingTimer.current);
+      closingTimer.current = window.setTimeout(() => finalizeClose(closed), 700);
+    } else {
+      finalizeClose(closed);
+    }
   };
   if (booting) return <main className="page-content" role="status">正在加载书架…</main>;
   if (bootError) return <main className="page-content"><p role="alert">{bootError}</p><button onClick={() => window.location.reload()}>重试</button><button onClick={resetSession}>返回登录</button></main>;
@@ -520,9 +586,12 @@ export default function App() {
     savePageScroll();
     setReading({ book: target, settings, origin });
     if (!settings.eink && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      openingRequested.current = true;
+      openingStarted.current = false;
+      setOpeningReady(false);
       setOpeningBook({ book: target, origin });
-      if (openingTimer.current) window.clearTimeout(openingTimer.current);
-      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 1100);
+      if (openingFallbackTimer.current) window.clearTimeout(openingFallbackTimer.current);
+      openingFallbackTimer.current = window.setTimeout(beginOpeningAnimation, 1800);
     }
   };
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
@@ -630,17 +699,18 @@ export default function App() {
     <DialogHost />
   </div>;
   const overlayTheme = (book: Book) => (book.readerTheme && book.readerTheme !== 'inherit' ? book.readerTheme : settings.theme);
-  if (!reading) return <>
-    {shell}
-    {closingBook && <BookOpenOverlay book={closingBook.book} origin={closingBook.origin} mode="close" theme={overlayTheme(closingBook.book)} />}
-  </>;
+  if (!reading) return shell;
+  const activeOpening = openingBook && openingReady ? openingBook : null;
+  const animation = activeOpening ?? closingBook;
+  const layout = animation ? computeBookOpenLayout(animation.origin) : null;
   return <>
     {shell}
-    <div className={`reader-layer${openingBook ? ' is-opening' : ''}`}>
-      <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
-        onSettings={applySettingsPatch} onClose={closeReader} />
+    <div className={`reader-layer${openingBook && !openingReady ? ' is-opening-pending' : ''}${activeOpening ? ' is-opening' : ''}${closingBook ? ' is-closing' : ''}${layout ? ' is-book-anim' : ''}${layout?.landscape ? ' is-landscape' : ''}`} style={layout?.readerStyle}>
+      <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor} closing={!!closingBook || openingReversing}
+        onReady={beginOpeningAnimation} onSettings={applySettingsPatch} onClose={closeReader} />
     </div>
-    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} theme={overlayTheme(openingBook.book)} />}
+    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} waiting={!openingReady} theme={overlayTheme(openingBook.book)} />}
+    {closingBook && <BookOpenOverlay book={closingBook.book} origin={closingBook.origin} mode="close" theme={overlayTheme(closingBook.book)} />}
   </>;
 }
 
@@ -2099,9 +2169,11 @@ function formatDuration(seconds: number): string {
   return `${minutes} 分钟`;
 }
 
-function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
+function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = false, onReady }: {
   book: Book; settings: ReaderSettings; fonts: FontEntry[]; onClose: () => void; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator };
   onSettings: (patch: Partial<ReaderSettings>) => void;
+  closing?: boolean;
+  onReady?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<FoliateView | null>(null);
@@ -2117,6 +2189,9 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const pending = useRef(Promise.resolve());
   const shortcut = useRef<(event: KeyboardEvent) => void>(() => {});
   const [ready, setReady] = useState(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  useEffect(() => { if (ready) onReadyRef.current?.(); }, [ready]);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
@@ -2272,7 +2347,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
       if (content.doc) paintPdfMarks(content.doc, list, dark, eink, searchLocator.current);
     }
   };
-  const clock = useReadingClock(book.id, ready && !panel && !speaking, settings.idleTimeout, () => scanned.current);
+  const clock = useReadingClock(book.id, ready && !panel && !speaking && !closing, settings.idleTimeout, () => scanned.current);
   const { interact } = clock;
   useEffect(() => {
     if (!ready || panel !== 'progress') return;
@@ -2640,9 +2715,12 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
               if (performance.now() < backdropGuardRef.current) return;
               const docWidth = doc.documentElement.clientWidth || 1;
               const pageSize = view.current?.renderer.size;
-              const ratio = pageSize && docWidth > pageSize * 1.5
+              let ratio = pageSize && docWidth > pageSize * 1.5
                 ? (event.clientX % pageSize) / pageSize
                 : event.clientX / docWidth;
+              // In a two-page spread the exact screen centre is the gutter;
+              // treat it as the centre of the visible page for toolbar toggling.
+              if (pageSize && docWidth > pageSize * 1.5 && Math.abs(event.clientX - docWidth / 2) < Math.max(6, pageSize * .04)) ratio = .5;
               if (docPopupDismissed) {
                 docPopupDismissed = false;
                 if (ratio >= 0.3 && ratio <= 0.7) toggleChromeRef.current();

@@ -91,8 +91,8 @@ try {
   await secondChapter.click();
   await page.waitForTimeout(350);
   await page.evaluate(() => history.back());
-  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
   await page.locator('.book-open-overlay.is-closing').waitFor();
+  await page.locator('.reader-shell').waitFor({ state: 'hidden' });
   await page.waitForTimeout(500);
   const afterJump = await readSessions();
   assert.equal(afterJump.filter(session => !session.deleted).reduce((sum, session) => sum + (session.chars || 0), 0), 0, 'TOC jump does not count a chapter');
