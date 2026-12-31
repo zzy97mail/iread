@@ -781,3 +781,21 @@
 .reader-time-estimate span { color: var(--reader-muted); font-size: 11px; }
 .reader-time-estimate strong { color: var(--reader-fg); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .reader-time-estimate > small { grid-column: 1 / -1; color: var(--reader-muted); font-size: 11px; }
+
+/* The library/Home page stays behind the reader during the opening animation. */
+.reader-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+}
+.reader-layer.is-opening {
+  animation: reader-layer-reveal 1.05s ease both;
+}
+.app-shell-under-reader { pointer-events: none; }
+@keyframes reader-layer-reveal {
+  0%, 86% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-layer.is-opening { animation: none; opacity: 1; }
+}

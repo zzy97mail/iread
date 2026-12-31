@@ -109,6 +109,12 @@ export default function App() {
   useEffect(() => { restorePageScroll(100); }, [page]);
   useEffect(() => () => { if (openingTimer.current) window.clearTimeout(openingTimer.current); }, []);
   useEffect(() => {
+    if (!reading) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, [reading]);
+  useEffect(() => {
     const updated = () => setToast('新版本已就绪，刷新页面后生效');
     window.addEventListener('iread:updated', updated);
     return () => window.removeEventListener('iread:updated', updated);
@@ -466,11 +472,6 @@ export default function App() {
   if (guest && !user && authOpen) return <AuthScreen onAuthed={finishAuth} onGuest={() => setAuthOpen(false)} guest />;
   if (user && (user.mustChangePassword || changingPassword)) return <PasswordChange onDone={resetSession} onCancel={() => void signOut()} />;
   if (!settings) return null;
-  if (reading) return <>
-    <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
-      onSettings={applySettingsPatch} onClose={closeReader} />
-    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} />}
-  </>;
   const continueBook = async (book: Book, source?: HTMLElement) => {
     const rect = source?.getBoundingClientRect();
     const origin = rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : undefined;
@@ -511,7 +512,7 @@ export default function App() {
     if (!settings.eink && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setOpeningBook({ book: target, origin });
       if (openingTimer.current) window.clearTimeout(openingTimer.current);
-      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 1300);
+      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 1100);
     }
   };
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
@@ -563,7 +564,7 @@ export default function App() {
   };
   const activeNav = page === 'admin' || page === 'storage' ? 'me' : page === 'settings' ? settingsReturn : page;
   const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
-  return <div className={`app-shell theme-${settings.theme}`} style={uiStyle}>
+  const shell = <div className={`app-shell theme-${settings.theme}${reading ? ' app-shell-under-reader' : ''}`} style={uiStyle} aria-hidden={reading ? true : undefined} inert={reading ? true : undefined}>
     <header className="app-nav">
       <button type="button" className="brand" onClick={() => goPage('home')} aria-label="iRead 首页">
         <span className="brand-logo"><Icon name="book" size={18} /></span>
@@ -618,6 +619,15 @@ export default function App() {
     {toast && <div className="toast" role="status">{toast}</div>}
     <DialogHost />
   </div>;
+  if (!reading) return shell;
+  return <>
+    {shell}
+    <div className={`reader-layer${openingBook ? ' is-opening' : ''}`}>
+      <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
+        onSettings={applySettingsPatch} onClose={closeReader} />
+    </div>
+    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} />}
+  </>;
 }
 
 function CategoryManager({ collections, books, onClose, onNewCategory, onCategoryMenu, onOpenCategory, onOpenShelfMenu }: {
