@@ -55,12 +55,16 @@ try {
     await page.keyboard.press('PageDown'); await visible(1);
     await revealReader(page);
     await button('返回书架').click();
+    await page.locator('.reader-shell').waitFor({ state: 'hidden' });
     await read.click(); await visible(1);
     await page.locator('.reader-loading').waitFor({ state: 'hidden' });
     await page.waitForTimeout(80);
+    await page.waitForFunction(() => !document.querySelector('.reader-layer.is-opening'), { timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(160);
     await page.keyboard.press('PageUp'); await visible(0);
     await revealReader(page);
     await button('返回书架').click();
+    await page.locator('.reader-shell').waitFor({ state: 'hidden' });
     console.log('PASS: import, render, forward, resume, back:', file);
   }
   assert.deepEqual(errors, []);

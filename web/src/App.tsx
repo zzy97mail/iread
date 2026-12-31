@@ -2191,8 +2191,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const [ready, setReady] = useState(false);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
-  useEffect(() => { if (ready) onReadyRef.current?.(); }, [ready]);
-  const [error, setError] = useState('');
+  useEffect(() => { if (ready) onReadyRef.current?.(); }, [ready]);  const [error, setError] = useState('');
   const [progress, setProgress] = useState(0);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [timeEstimate, setTimeEstimate] = useState<{ read: number; remaining: number | null } | null>(null);
