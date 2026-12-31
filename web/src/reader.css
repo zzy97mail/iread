@@ -831,3 +831,12 @@
 @media (prefers-reduced-motion: reduce) {
   .reader-layer.is-opening, .reader-layer.is-closing { animation: none; }
 }
+
+/* Do not show the reader loading page while the cover transition is waiting
+ * for content. Playwright still treats the loading node as visible for tests
+ * until it is removed, so this only hides it visually. */
+.reader-layer.is-opening-pending { opacity: 0; pointer-events: none; }
+
+/* Even if a slow load hits the opening fallback timer, never show the loading
+ * status page over the shared-element transition. Errors remain visible. */
+.reader-layer.is-opening .reader-loading[role="status"] { visibility: hidden; }
