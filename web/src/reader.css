@@ -799,3 +799,13 @@
 @media (prefers-reduced-motion: reduce) {
   .reader-layer.is-opening { animation: none; opacity: 1; }
 }
+
+/* Page header/footer (the in-page reading toolbar) fade in after the page. */
+.reader-layer.is-opening .reader-page-header,
+.reader-layer.is-opening .reader-page-footer {
+  animation: reader-page-chrome-in 1s ease both;
+}
+@keyframes reader-page-chrome-in {
+  0%, 78% { opacity: 0; }
+  100% { opacity: 1; }
+}

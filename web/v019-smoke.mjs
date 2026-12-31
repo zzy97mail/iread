@@ -72,6 +72,8 @@ try {
   await page.getByText('已导入 1 本书').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
   await page.locator('.book-card .cover').click();
   await page.locator('.book-open-overlay').waitFor();
+  assert.equal(await page.locator('.book-open-overlay').evaluate(element => getComputedStyle(element).perspective), '1400px');
+  assert.equal(await page.locator('.book3d-cover').count(), 1, 'cover uses a 3D leaf');
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
   await page.waitForTimeout(500);
@@ -90,6 +92,7 @@ try {
   await page.waitForTimeout(350);
   await page.evaluate(() => history.back());
   await page.locator('.reader-shell').waitFor({ state: 'hidden' });
+  await page.locator('.book-open-overlay.is-closing').waitFor();
   await page.waitForTimeout(500);
   const afterJump = await readSessions();
   assert.equal(afterJump.filter(session => !session.deleted).reduce((sum, session) => sum + (session.chars || 0), 0), 0, 'TOC jump does not count a chapter');

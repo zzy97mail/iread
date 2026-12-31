@@ -76,9 +76,11 @@ export default function App() {
   const settingsSaveSeq = useRef(0);
   settingsRef.current = settings;
   const [fonts, setFonts] = useState<FontEntry[]>([]);
-  const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
+  const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator }; origin?: BookOpenOrigin } | null>(null);
   const [openingBook, setOpeningBook] = useState<{ book: Book; origin?: BookOpenOrigin } | null>(null);
+  const [closingBook, setClosingBook] = useState<{ book: Book; origin?: BookOpenOrigin } | null>(null);
   const openingTimer = useRef<number | undefined>(undefined);
+  const closingTimer = useRef<number | undefined>(undefined);
   const pageRef = useRef(page); pageRef.current = page;
   const readingRef = useRef(reading); readingRef.current = reading;
   const settingsReturnRef = useRef(settingsReturn); settingsReturnRef.current = settingsReturn;
@@ -107,13 +109,13 @@ export default function App() {
     goPage('settings');
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
-  useEffect(() => () => { if (openingTimer.current) window.clearTimeout(openingTimer.current); }, []);
+  useEffect(() => () => { if (openingTimer.current) window.clearTimeout(openingTimer.current); if (closingTimer.current) window.clearTimeout(closingTimer.current); }, []);
   useEffect(() => {
-    if (!reading) return;
+    if (!reading && !closingBook) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
-  }, [reading]);
+  }, [reading, closingBook]);
   useEffect(() => {
     const updated = () => setToast('新版本已就绪，刷新页面后生效');
     window.addEventListener('iread:updated', updated);
@@ -451,6 +453,14 @@ export default function App() {
     if (!closed) return;
     if (openingTimer.current) window.clearTimeout(openingTimer.current);
     setOpeningBook(null);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!closed.settings.eink && !reduced) {
+      setClosingBook({ book: closed.book, origin: closed.origin });
+      if (closingTimer.current) window.clearTimeout(closingTimer.current);
+      closingTimer.current = window.setTimeout(() => setClosingBook(null), 1050);
+    } else {
+      setClosingBook(null);
+    }
     setReading(null);
     restorePageScroll(120);
     void (async () => {
@@ -508,7 +518,7 @@ export default function App() {
     }
     if (!target.status || target.status === 'want') void setBookStatus(target.id, 'reading');
     savePageScroll();
-    setReading({ book: target, settings });
+    setReading({ book: target, settings, origin });
     if (!settings.eink && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setOpeningBook({ book: target, origin });
       if (openingTimer.current) window.clearTimeout(openingTimer.current);
@@ -564,7 +574,7 @@ export default function App() {
   };
   const activeNav = page === 'admin' || page === 'storage' ? 'me' : page === 'settings' ? settingsReturn : page;
   const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
-  const shell = <div className={`app-shell theme-${settings.theme}${reading ? ' app-shell-under-reader' : ''}`} style={uiStyle} aria-hidden={reading ? true : undefined} inert={reading ? true : undefined}>
+  const shell = <div className={`app-shell theme-${settings.theme}${reading || closingBook ? ' app-shell-under-reader' : ''}`} style={uiStyle} aria-hidden={reading || closingBook ? true : undefined} inert={reading || closingBook ? true : undefined}>
     <header className="app-nav">
       <button type="button" className="brand" onClick={() => goPage('home')} aria-label="iRead 首页">
         <span className="brand-logo"><Icon name="book" size={18} /></span>
@@ -619,14 +629,18 @@ export default function App() {
     {toast && <div className="toast" role="status">{toast}</div>}
     <DialogHost />
   </div>;
-  if (!reading) return shell;
+  const overlayTheme = (book: Book) => (book.readerTheme && book.readerTheme !== 'inherit' ? book.readerTheme : settings.theme);
+  if (!reading) return <>
+    {shell}
+    {closingBook && <BookOpenOverlay book={closingBook.book} origin={closingBook.origin} mode="close" theme={overlayTheme(closingBook.book)} />}
+  </>;
   return <>
     {shell}
     <div className={`reader-layer${openingBook ? ' is-opening' : ''}`}>
       <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
         onSettings={applySettingsPatch} onClose={closeReader} />
     </div>
-    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} />}
+    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} theme={overlayTheme(openingBook.book)} />}
   </>;
 }
 
@@ -2033,7 +2047,8 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   el.renderer.setAttribute('gap', '0%');
   el.renderer.setAttribute('margin', '0px');
   el.renderer.setAttribute('max-inline-size', '100vw');
-  el.renderer.setAttribute('max-column-count', String(eink ? 1 : settings.maxColumnCount));
+  // Reflowable books use one page in portrait and a two-page spread in landscape.
+  el.renderer.setAttribute('max-column-count', String(eink ? 1 : window.innerWidth > window.innerHeight ? 2 : 1));
   el.renderer.toggleAttribute('animated', settings.pageTurnAnimation && !eink);
   const customFont = isCustomFontFamily(settings.fontFamily) ? settings.fontFamily : '';
   if (customFont) await ensureFontReady(customFont).catch(() => undefined);
@@ -2822,6 +2837,23 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
       void applyFoliateAppearance(view.current, current).catch(() => undefined);
     }
   }, [ready, settings, bookTheme]);
+  useEffect(() => {
+    if (!ready) return;
+    let timer: number | undefined;
+    const reflow = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (view.current) void applyFoliateAppearance(view.current, appearanceRef.current).catch(() => undefined);
+      }, 120);
+    };
+    window.addEventListener('resize', reflow);
+    window.addEventListener('orientationchange', reflow);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      window.removeEventListener('resize', reflow);
+      window.removeEventListener('orientationchange', reflow);
+    };
+  }, [ready]);
   const close = async () => {
     if (closingRef.current) return;
     const pre = textView.current;

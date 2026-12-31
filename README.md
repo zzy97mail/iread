@@ -1,6 +1,13 @@
 # iRead
 
-iRead 是自托管的个人阅读器。当前为 0.19.3 预览版：Go 服务端内嵌 Web 阅读器；用户书籍、字体、阅读记录和进度按账号存放在文件目录中，SQLite 只用于账号与登录等管理信息，不需要官方账号。不含书城、广告、AI 或社交功能。
+iRead 是自托管的个人阅读器。当前为 0.19.4 预览版：Go 服务端内嵌 Web 阅读器；用户书籍、字体、阅读记录和进度按账号存放在文件目录中，SQLite 只用于账号与登录等管理信息，不需要官方账号。不含书城、广告、AI 或社交功能。
+
+### 0.19.4 更新摘要
+
+- 打开动画改为 3D 翻书：封面绕书脊 rotateY 翻开，perspective 1400px，封面翻页 850ms ease-out；书脊高光、书页厚度层、纸张纹理与独立投影层全部由静态 CSS 绘制。
+- 封面、内页与背景模糊同步放大展开，内页继续铺满屏幕后阅读器和页头/页脚淡入；所有动画只改变 transform / opacity。
+- 返回阅读器时反向收起：内容页缩回、封面闭合、书本回到原封面位置；阅读器和书架背景保持连续。
+- 动画和阅读布局按方向适配：竖屏单页，横屏双页；可重排 EPUB 横屏阅读也会自动切换双页。
 
 ### 0.19.3 更新摘要
 
@@ -129,7 +136,7 @@ iRead 是自托管的个人阅读器。当前为 0.19.3 预览版：Go 服务端
 ## 直接试用（x86-64）
 
 - **Windows**：将压缩包完整解压到可写目录，双击 `Start-iRead.cmd`。保持终端窗口打开，停止时按 Ctrl+C。也可在 PowerShell 中执行 `./iread-windows-amd64.exe -data ./data`。
-- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.19.3_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
+- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.19.4_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
 - **Docker / Compose**：在仓库根目录执行 `docker compose up -d --build`，然后访问 <http://127.0.0.1:8787>。数据保存在 `iread-data` 卷；初始管理员密码用 `docker compose logs iread` 查看，或在首次启动前设置 `IREAD_ADMIN_PASSWORD`。Compose 默认只映射到本机回环地址，外部访问请配置 HTTPS 反向代理。
 - **打开阅读器**：在同一台电脑访问 <http://127.0.0.1:8787>。初始管理员是 `admin`，随机密码只在首次启动时打印，首次登录必须改密并重新登录。建议用单独的普通账号阅读。默认开放注册，每个账号默认配额 10 GiB，可在管理控制台调整。
 - **在其他设备阅读**：只需部署一套服务端。默认仅监听回环地址；在同主机配置 HTTPS 反向代理至 `127.0.0.1:8787`，从各设备访问同一 HTTPS 地址。请使用独立域名的根路径，勿直接暴露 HTTP 服务。更换数据目录或服务器时请换用独立浏览器配置文件，避免旧本地缓存与新账号 ID 混用。
