@@ -1,0 +1,194 @@
+/* v0.19.1 opening transition: a closed cover swings open around its spine,
+ * revealing a paper page while the reader mounts underneath. */
+.book-open-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 26px;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(76, 60, 39, .92), transparent 46%),
+    #141210;
+  pointer-events: none;
+  animation: book-open-overlay-out .9s ease both;
+}
+.book-open-glow {
+  position: absolute;
+  width: min(72vw, 420px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 245, 220, .15), transparent 66%);
+  filter: blur(4px);
+}
+.book-open-stage {
+  position: relative;
+  z-index: 1;
+  width: min(230px, 55vw);
+  aspect-ratio: 2 / 3;
+  perspective: 1500px;
+  animation: book-open-stage-rise .9s cubic-bezier(.2, .75, .2, 1) both;
+}
+.book-open-book {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  filter: drop-shadow(0 28px 34px rgba(0, 0, 0, .38));
+}
+.book-open-page-stack,
+.book-open-page,
+.book-open-leaf {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px 8px 8px 3px;
+}
+.book-open-page-stack {
+  transform: translate(9px, 6px);
+  background: #d8d0bf;
+  box-shadow: 6px 4px 0 #c8beab, 10px 8px 0 #b9ad98;
+}
+.book-open-page {
+  overflow: hidden;
+  padding: 28px 22px 24px 33px;
+  background:
+    linear-gradient(90deg, rgba(80, 60, 34, .18), transparent 12%),
+    linear-gradient(105deg, #fbf7ee, #eee5d2);
+  border-radius: 3px 8px 8px 3px;
+  box-shadow: inset 0 0 18px rgba(96, 75, 42, .08);
+}
+.book-open-page-title {
+  overflow: hidden;
+  margin-bottom: 20px;
+  color: #5f5442;
+  font-family: var(--ui-font, serif);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.book-open-page-lines {
+  height: 62%;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(94, 80, 57, .23) 0,
+    rgba(94, 80, 57, .23) 1px,
+    transparent 1px,
+    transparent 13px
+  );
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,.85), transparent 92%);
+}
+.book-open-leaf {
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  animation: book-open-cover-turn .9s cubic-bezier(.25, .7, .25, 1) both;
+}
+.book-open-cover-front,
+.book-open-cover-back {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px 8px 8px 3px;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.book-open-cover-front {
+  background: linear-gradient(135deg, #243345, #17202b 75%);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), inset 8px 0 14px rgba(0,0,0,.22);
+}
+.book-open-cover-front img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.book-open-fallback {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 28px 22px 28px 31px;
+  background:
+    linear-gradient(90deg, rgba(0,0,0,.24), transparent 12%),
+    linear-gradient(145deg, #3c5168, #16212c 80%);
+}
+.book-open-fallback strong { font-size: 18px; line-height: 1.45; font-weight: 600; }
+.book-open-fallback small { color: rgba(255,255,255,.72); font-size: 12px; }
+.book-open-spine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 11px;
+  background: linear-gradient(90deg, rgba(0,0,0,.42), rgba(0,0,0,.06));
+}
+.book-open-cover-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.2) 47%, transparent 62%);
+  animation: book-open-sheen .9s ease both;
+}
+.book-open-cover-back {
+  display: flex;
+  align-items: center;
+  padding: 28px 23px;
+  background: linear-gradient(105deg, #f3ead7, #e6dbc3);
+  transform: rotateY(180deg);
+  box-shadow: inset 0 0 18px rgba(96, 75, 42, .1);
+}
+.book-open-back-lines {
+  width: 100%;
+  height: 66%;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(94, 80, 57, .18) 0,
+    rgba(94, 80, 57, .18) 1px,
+    transparent 1px,
+    transparent 14px
+  );
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,.8), transparent 95%);
+}
+.book-open-caption {
+  position: relative;
+  z-index: 1;
+  max-width: min(76vw, 340px);
+  overflow: hidden;
+  color: rgba(255, 250, 240, .88);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 8px rgba(0,0,0,.4);
+  animation: book-open-caption-in .9s ease both;
+}
+@keyframes book-open-overlay-out {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes book-open-stage-rise {
+  0% { opacity: 0; transform: translateY(18px) scale(.84) rotate(-1.5deg); }
+  16% { opacity: 1; transform: translateY(0) scale(.96) rotate(0deg); }
+  28% { transform: translateY(0) scale(1); }
+  76% { opacity: 1; transform: translateY(-4px) scale(1.035); }
+  100% { opacity: 0; transform: translateY(-10px) scale(1.065); }
+}
+@keyframes book-open-cover-turn {
+  0%, 18% { transform: rotateY(0deg); }
+  58% { transform: rotateY(-148deg); }
+  82%, 100% { transform: rotateY(-174deg); }
+}
+@keyframes book-open-sheen {
+  0%, 20% { opacity: .35; transform: translateX(-12%); }
+  60% { opacity: .95; transform: translateX(8%); }
+  100% { opacity: 0; transform: translateX(18%); }
+}
+@keyframes book-open-caption-in {
+  0% { opacity: 0; transform: translateY(5px); }
+  25%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .book-open-overlay { display: none; }
+}

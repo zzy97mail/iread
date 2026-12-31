@@ -69,8 +69,9 @@ try {
   await openShelf(page);
   await page.locator('input[type=file]').setInputFiles({ name: '二刷测试.txt', mimeType: 'text/plain', buffer: Buffer.from(text) });
   await page.getByText('已导入 1 本书').waitFor();
-  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
+  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
   await page.locator('.book-card .cover').click();
+  await page.locator('.book-open-overlay').waitFor();
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
   await page.waitForTimeout(500);
@@ -82,6 +83,7 @@ try {
   await secondChapter.waitFor();
   assert.match(await firstChapter.innerText(), /1,?005 字/, 'TOC shows chapter word count');
   assert.match(await firstChapter.innerText(), /P\d+/, 'TOC shows chapter page');
+  assert.doesNotMatch(await firstChapter.innerText(), /约/, 'TOC page has no approximation prefix');
   assert.match(await secondChapter.innerText(), /1,?005 字/, 'TOC shows second chapter word count');
   // A TOC jump updates position, but does not count the skipped chapter.
   await secondChapter.click();

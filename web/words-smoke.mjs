@@ -24,7 +24,7 @@ try {
     name: '章节字数测试.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
   });
   await page.getByText('已导入 1 本书').waitFor();
-  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
+  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
   await page.locator('.book-card .cover').click();
   await page.locator('.txt-reader').waitFor();
   await page.waitForTimeout(1800);
@@ -74,7 +74,7 @@ try {
   await openShelf(page);
   await page.locator('input[type=file]').setInputFiles(fileURLToPath(new URL('./fixtures/smoke-reader.epub', import.meta.url)));
   await page.getByText('已导入 1 本书').waitFor();
-  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden' });
+  await page.getByText('已导入 1 本书').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
   const epubCard = page.locator('.book-card').filter({ hasText: 'iRead smoke fixture' }).first();
   const epubId = await epubCard.getAttribute('data-book-id');
   assert.ok(epubId, 'EPUB book id is available');

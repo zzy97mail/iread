@@ -10,6 +10,7 @@ import { countChineseChars, decodeText, formatCount, SUPPORTED_FORMATS } from '.
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
 import { Home } from './Home';
+import { BookOpenOverlay } from './BookOpenOverlay';
 import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText, textAnchor } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
@@ -76,6 +77,8 @@ export default function App() {
   settingsRef.current = settings;
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
+  const [openingBook, setOpeningBook] = useState<Book | null>(null);
+  const openingTimer = useRef<number | undefined>(undefined);
   const pageRef = useRef(page); pageRef.current = page;
   const readingRef = useRef(reading); readingRef.current = reading;
   const settingsReturnRef = useRef(settingsReturn); settingsReturnRef.current = settingsReturn;
@@ -104,6 +107,7 @@ export default function App() {
     goPage('settings');
   };
   useEffect(() => { restorePageScroll(100); }, [page]);
+  useEffect(() => () => { if (openingTimer.current) window.clearTimeout(openingTimer.current); }, []);
   useEffect(() => {
     const updated = () => setToast('新版本已就绪，刷新页面后生效');
     window.addEventListener('iread:updated', updated);
@@ -439,6 +443,8 @@ export default function App() {
   const closeReader = () => {
     const closed = reading;
     if (!closed) return;
+    if (openingTimer.current) window.clearTimeout(openingTimer.current);
+    setOpeningBook(null);
     setReading(null);
     restorePageScroll(120);
     void (async () => {
@@ -460,8 +466,11 @@ export default function App() {
   if (guest && !user && authOpen) return <AuthScreen onAuthed={finishAuth} onGuest={() => setAuthOpen(false)} guest />;
   if (user && (user.mustChangePassword || changingPassword)) return <PasswordChange onDone={resetSession} onCancel={() => void signOut()} />;
   if (!settings) return null;
-  if (reading) return <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
-    onSettings={applySettingsPatch} onClose={closeReader} />;
+  if (reading) return <>
+    <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
+      onSettings={applySettingsPatch} onClose={closeReader} />
+    {openingBook && <BookOpenOverlay book={openingBook} />}
+  </>;
   const continueBook = async (book: Book) => {
     let target = book;
     if (book.source === 'server') {
@@ -497,6 +506,11 @@ export default function App() {
     if (!target.status || target.status === 'want') void setBookStatus(target.id, 'reading');
     savePageScroll();
     setReading({ book: target, settings });
+    if (!settings.eink && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setOpeningBook(target);
+      if (openingTimer.current) window.clearTimeout(openingTimer.current);
+      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 900);
+    }
   };
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
     ? ({ '--ui-font': fontStack(settings.uiFont) } as CSSProperties) : undefined;
@@ -1834,7 +1848,7 @@ function markLargeImagePage(doc: Document) {
   }
 }
 
-type TocMetaInfo = { chars: number | null; page: number | null; approximate: boolean };
+type TocMetaInfo = { chars: number | null; page: number | null };
 type TocMetaMap = Record<string, TocMetaInfo>;
 
 function chapterCountLabel(chars: number): string {
@@ -1848,7 +1862,7 @@ function Contents({ items, current, jump, meta = {} }: {
   return <ul className="reader-toc">{items.map((item, i) => {
     const info = item.href ? meta[item.href] : undefined;
     const metaText = info
-      ? `${info.chars == null ? '—' : chapterCountLabel(info.chars)} · ${info.page == null ? '—' : `${info.approximate ? '约 ' : ''}P${info.page}`}`
+      ? `${info.chars == null ? '—' : chapterCountLabel(info.chars)} · ${info.page == null ? '—' : `P${info.page}`}`
       : '';
     return <li key={i}>
       {item.href
@@ -3124,7 +3138,6 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
   const tocMeta = useMemo<TocMetaMap>(() => {
     const out: TocMetaMap = {};
     const totalPages = book.format === 'txt' ? txtPages?.total ?? null : locationPages;
-    const approximate = book.format !== 'pdf' && book.format !== 'cbz';
     const pageAt = (fraction: number): number | null => totalPages
       ? Math.max(1, Math.min(totalPages, Math.ceil(fraction * totalPages)))
       : null;
@@ -3132,7 +3145,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
       if (book.format === 'txt') {
         for (const entry of chapterIndex.chapters) {
           out[`txt:${entry.locator.offset ?? 0}`] = {
-            chars: entry.chars, page: pageAt(entry.startFraction), approximate: true,
+            chars: entry.chars, page: pageAt(entry.startFraction),
           };
         }
       } else {
@@ -3142,14 +3155,14 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings }: {
           if (!resolved) continue;
           const entry = chapterIndex.chapters[resolved.index];
           if (!entry) continue;
-          out[item.href] = { chars: entry.chars, page: pageAt(entry.startFraction), approximate };
+          out[item.href] = { chars: entry.chars, page: pageAt(entry.startFraction) };
         }
       }
     } else if (book.format === 'pdf' || book.format === 'cbz') {
       for (const item of flattenToc(toc)) {
         if (!item.href) continue;
         const resolved = view.current?.resolveNavigation(item.href);
-        if (resolved) out[item.href] = { chars: null, page: resolved.index + 1, approximate: false };
+        if (resolved) out[item.href] = { chars: null, page: resolved.index + 1 };
       }
     }
     return out;
