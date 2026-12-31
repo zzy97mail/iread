@@ -1924,18 +1924,40 @@ function markLargeImagePage(doc: Document) {
   const text = (doc.body?.innerText || '').replace(/\s+/g, ' ').trim();
   const title = doc.title || '';
   const cover = /cover|封面/i.test(title) || /cover|封面/i.test(text.slice(0, 40));
-  const firstVisible = Array.from(doc.body.children).find(el => {
-    const style = doc.defaultView?.getComputedStyle(el);
-    return style?.display !== 'none' && style?.visibility !== 'hidden';
-  });
-  let top = media[0];
-  while (top.parentElement && top.parentElement !== doc.body) top = top.parentElement;
-  const topImage = top === firstVisible && !(top.textContent || '').trim();
   if (cover || text.length === 0) {
     doc.documentElement.classList.add('iread-cover-page');
   } else {
-    if (topImage) {
-      top.classList.add('iread-bleed-image');
+    // The chapter head image may be the direct first child of <body>, or it
+    // may sit inside a chapter wrapper (<div><img/><h2/>...</div>). Treat the
+    // leading large image as a bleed image as long as no visible text comes
+    // before it; the following heading/paragraphs must not be shifted.
+    const firstMedia = media[0];
+    let textBefore = false;
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (firstMedia.contains(node)) continue;
+      if (!node.nodeValue?.trim()) continue;
+      if (!(node.compareDocumentPosition(firstMedia) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+      let parent = node.parentElement;
+      let visible = true;
+      while (parent && parent !== doc.body) {
+        const style = doc.defaultView?.getComputedStyle(parent);
+        if (style?.display === 'none' || style?.visibility === 'hidden') { visible = false; break; }
+        parent = parent.parentElement;
+      }
+      if (visible) { textBefore = true; break; }
+    }
+    if (!textBefore) {
+      firstMedia.classList.add('iread-bleed-image');
+      const bleedImage = firstMedia as HTMLElement;
+      bleedImage.style.setProperty('max-width', 'none', 'important');
+      // Foliate writes an inline max-width on images whenever it re-renders.
+      // Keep this image at its full-bleed width even after later layout passes.
+      new MutationObserver(() => {
+        if (bleedImage.style.getPropertyValue('max-width') !== 'none') {
+          bleedImage.style.setProperty('max-width', 'none', 'important');
+        }
+      }).observe(bleedImage, { attributes: true, attributeFilter: ['style'] });
       doc.documentElement.classList.add('iread-bleed-header');
     }
     // Volume/title pages keep the book's own Duokan-style layout instead of
@@ -1994,7 +2016,7 @@ type FoliateView = HTMLElement & SearchView & {
     sections?: { load?(): Promise<{ src: string; onZoom(options: { doc: Document; scale: number }): unknown }>; createDocument?(): Promise<Document> }[];
   };
   isFixedLayout: boolean;
-  renderer: HTMLElement & { setStyles?(css: string): void; getContents?(): { doc?: Document; index?: number }[]; size?: number; page?: number };
+  renderer: HTMLElement & { setStyles?(css: string): void; getContents?(): { doc?: Document; index?: number }[]; size?: number; page?: number; start?: number };
   resolveNavigation(target: string): { index: number } | undefined;
   lastLocation?: { location?: { current?: number; total?: number } };
   addAnnotation(mark: TextMark): Promise<unknown>;
@@ -2138,7 +2160,7 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   const coverCss = `html.iread-cover-page, html.iread-cover-page body { height: 100% !important; } html.iread-cover-page body { display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } html.iread-cover-page body > div, html.iread-cover-page body > p, html.iread-cover-page body > figure, html.iread-cover-page body > section { width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; } html.iread-cover-page img, html.iread-cover-page svg { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; }`;
   const pageHeaderHeight = (el.closest('.reader-shell')?.querySelector('.reader-page-header') as HTMLElement | null)
     ?.getBoundingClientRect().height ?? 0;
-  const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${settings.marginTop + pageHeaderHeight}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header img.iread-bleed-image { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
+  const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${settings.marginTop + pageHeaderHeight}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header .iread-bleed-image svg { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
   el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
 }
 
@@ -2623,6 +2645,38 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           await el.open(new File([blob], `${book.title}.${book.format}`, { type: blob.type }));
           if (signal.aborted) { disposeView(el); return; }
           view.current = el;
+          // Swipe page turns are animated inside the paginator. Move the
+          // fixed page chrome by the same horizontal delta so header/footer
+          // travel with the page instead of staying frozen.
+          const swipeChrome = { base: null as number | null, raf: 0, endTimer: 0 };
+          const chromeNodes = () => {
+            const shell = el.closest('.reader-shell');
+            return shell ? Array.from(shell.querySelectorAll<HTMLElement>('.reader-page-header, .reader-page-footer')) : [];
+          };
+          const paintSwipeChrome = () => {
+            if (swipeChrome.base == null) return;
+            const delta = (el.renderer.start ?? swipeChrome.base) - swipeChrome.base;
+            for (const node of chromeNodes()) node.style.transform = delta ? `translateX(${-delta}px)` : '';
+          };
+          const tickSwipeChrome = () => {
+            paintSwipeChrome();
+            swipeChrome.raf = swipeChrome.base != null ? requestAnimationFrame(tickSwipeChrome) : 0;
+          };
+          const beginSwipeChrome = () => {
+            if (swipeChrome.base != null) return;
+            swipeChrome.base = el.renderer.start ?? 0;
+            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
+            swipeChrome.endTimer = 0;
+            if (!swipeChrome.raf) swipeChrome.raf = requestAnimationFrame(tickSwipeChrome);
+          };
+          const endSwipeChrome = () => {
+            swipeChrome.base = null;
+            if (swipeChrome.raf) window.cancelAnimationFrame(swipeChrome.raf);
+            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
+            swipeChrome.raf = 0;
+            swipeChrome.endTimer = 0;
+            for (const node of chromeNodes()) node.style.transform = '';
+          };
           setToc(el.book.toc ?? []);
           await applyFoliateAppearance(el, appearance);
           el.addEventListener('load', event => {
@@ -2810,6 +2864,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           };
           el.addEventListener('create-overlay', redraw, { signal });
           el.addEventListener('relocate', event => {
+            endSwipeChrome();
             const { fraction, cfi, section, tocItem, location } = (event as CustomEvent<{ fraction?: number; cfi?: string; section?: { current: number; total: number }; tocItem?: TocItem; location?: { current?: number; total?: number } }>).detail;
             if (location?.total) setLocationPages(location.total);
             if (section) {
@@ -2836,6 +2891,39 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           const prevPage = el.prev.bind(el);
           el.next = () => turnPage('next', nextPage);
           el.prev = () => turnPage('prev', prevPage);
+          const swipeRenderer = el.renderer as unknown as {
+            scrollBy?: (dx: number, dy: number) => void;
+            snap?: (vx: number, vy: number) => void;
+          };
+          const rawScrollBy = swipeRenderer.scrollBy?.bind(swipeRenderer);
+          if (rawScrollBy) swipeRenderer.scrollBy = (dx, dy) => {
+            beginSwipeChrome();
+            rawScrollBy(dx, dy);
+          };
+          const rawSnap = swipeRenderer.snap?.bind(swipeRenderer);
+          if (rawSnap) swipeRenderer.snap = (vx, vy) => {
+            beginSwipeChrome();
+            rawSnap(vx, vy);
+            if (swipeChrome.endTimer) window.clearTimeout(swipeChrome.endTimer);
+            swipeChrome.endTimer = window.setTimeout(endSwipeChrome, 1200);
+          };
+          // A paginator render writes inline sizes on images. Clear the
+          // max-width of the chapter head image after every render.
+          const clearBleedImageWidths = () => {
+            for (const content of el.renderer.getContents?.() ?? []) {
+              for (const image of content.doc?.querySelectorAll<HTMLElement>('.iread-bleed-image') ?? []) {
+                image.style.setProperty('max-width', 'none', 'important');
+              }
+            }
+          };
+          const layoutRenderer = el.renderer as unknown as { render?: () => void };
+          const rawRender = layoutRenderer.render?.bind(layoutRenderer);
+          if (rawRender) layoutRenderer.render = () => {
+            rawRender();
+            clearBleedImageWidths();
+          };
+          // init may have written image sizes after the initial load event.
+          clearBleedImageWidths();
           if (!cachedIndex && !el.isFixedLayout && book.format !== 'pdf' && book.format !== 'cbz') {
             void (async () => {
               try {
@@ -3207,7 +3295,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
         return sectionInfo ? `${sectionInfo.current + 1} / ${sectionInfo.total}` : '';
       case 'progress': return `${Math.round(progress * 100)}%`;
       case 'time': return now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
-      case 'battery': return battery ? `${Math.round(battery.level * 100)}%${battery.charging ? ' ⚡' : ''}` : '';
+      case 'battery': return battery ? `${Math.round(battery.level * 100)}%` : '';
       default: return '';
     }
   };
