@@ -840,3 +840,8 @@
 /* Even if a slow load hits the opening fallback timer, never show the loading
  * status page over the shared-element transition. Errors remain visible. */
 .reader-layer.is-opening .reader-loading[role="status"] { visibility: hidden; }
+
+/* Keep Android's left-edge back gesture from running Chrome's native
+ * page-slide preview while a book is open. The app installs its own edge
+ * gesture guard and uses the normal history Back path instead. */
+html:has(.reader-layer), body:has(.reader-layer) { overscroll-behavior-x: none; }

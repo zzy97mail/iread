@@ -339,8 +339,24 @@ export default function App() {
       guardActiveRef.current = false;
       if (handleSemanticBack()) ensureBackGuard();
     };
+    const onEdgeBack = () => {
+      if (guardActiveRef.current) window.history.back();
+      else if (handleSemanticBack()) ensureBackGuard();
+    };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('iread-edge-back', onEdgeBack);
+    const edgeController = new AbortController();
+    installEdgeBackGesture(
+      document,
+      () => !!readingRef.current || pageRef.current !== 'home',
+      () => window.dispatchEvent(new Event('iread-edge-back')),
+      edgeController.signal,
+    );
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('iread-edge-back', onEdgeBack);
+      edgeController.abort();
+    };
   }, [ensureBackGuard, handleSemanticBack]);
 
   useEffect(() => {
@@ -1936,7 +1952,7 @@ function markLargeImagePage(doc: Document) {
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (firstMedia.contains(node)) continue;
-      if (!node.nodeValue?.trim()) continue;
+      if (!node.nodeValue?.replace(/[\s\u200B-\u200D\uFEFF]/g, '')) continue;
       if (!(node.compareDocumentPosition(firstMedia) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
       let parent = node.parentElement;
       let visible = true;
@@ -1948,12 +1964,13 @@ function markLargeImagePage(doc: Document) {
       if (visible) { textBefore = true; break; }
     }
     if (!textBefore) {
+      const alreadyMarked = firstMedia.classList.contains('iread-bleed-image');
       firstMedia.classList.add('iread-bleed-image');
       const bleedImage = firstMedia as HTMLElement;
       bleedImage.style.setProperty('max-width', 'none', 'important');
       // Foliate writes an inline max-width on images whenever it re-renders.
       // Keep this image at its full-bleed width even after later layout passes.
-      new MutationObserver(() => {
+      if (!alreadyMarked) new MutationObserver(() => {
         if (bleedImage.style.getPropertyValue('max-width') !== 'none') {
           bleedImage.style.setProperty('max-width', 'none', 'important');
         }
@@ -1964,6 +1981,74 @@ function markLargeImagePage(doc: Document) {
     // being forced into the single-cover-image flex layout.
     if (text.length <= 120) doc.documentElement.classList.add('iread-preserve-layout');
   }
+}
+
+const EDGE_BACK_ZONE = 28;
+
+/** Swallow the browser's left-edge back gesture so Android's native slide
+ * animation cannot play over the app's own reader close transition. The
+ * normal history Back path is then run programmatically on release. */
+function installEdgeBackGesture(
+  doc: Document,
+  shouldHandle: () => boolean,
+  onBack: () => void,
+  signal: AbortSignal,
+) {
+  let touchId: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let intercepted = false;
+  let enough = false;
+  const findTouch = (list: TouchList) => {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === touchId) return list[i];
+    }
+    return null;
+  };
+  const reset = () => {
+    touchId = null;
+    intercepted = false;
+    enough = false;
+  };
+  const onStart = (event: TouchEvent) => {
+    if (event.touches.length !== 1 || touchId !== null || !shouldHandle()) return;
+    const touch = event.touches[0];
+    // Only the left edge going right is the Android back gesture. Page-turn
+    // swipes elsewhere (and vertical scrolling from the edge) stay untouched.
+    if (touch.clientX < 0 || touch.clientX > EDGE_BACK_ZONE) return;
+    touchId = touch.identifier;
+    startX = touch.clientX;
+    startY = touch.clientY;
+  };
+  const onMove = (event: TouchEvent) => {
+    if (touchId === null) return;
+    const touch = findTouch(event.changedTouches);
+    if (!touch) return;
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+    if (dy > 10 && dy > Math.abs(dx)) { reset(); return; }
+    if (dx <= 6 || dx <= Math.abs(dy) * 1.2) return;
+    intercepted = true;
+    enough = enough || dx > 44;
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const onEnd = (event: TouchEvent) => {
+    if (touchId === null) return;
+    const touch = findTouch(event.changedTouches);
+    const wasIntercepted = intercepted;
+    const shouldBack = enough && shouldHandle();
+    reset();
+    if (!touch || !wasIntercepted) return;
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+    if (shouldBack) onBack();
+  };
+  const onCancel = () => reset();
+  doc.addEventListener('touchstart', onStart, { capture: true, passive: false, signal });
+  doc.addEventListener('touchmove', onMove, { capture: true, passive: false, signal });
+  doc.addEventListener('touchend', onEnd, { capture: true, passive: false, signal });
+  doc.addEventListener('touchcancel', onCancel, { capture: true, passive: false, signal });
 }
 
 type TocMetaInfo = { chars: number | null; page: number | null };
@@ -2161,7 +2246,7 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   const pageHeaderHeight = (el.closest('.reader-shell')?.querySelector('.reader-page-header') as HTMLElement | null)
     ?.getBoundingClientRect().height ?? 0;
   const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${settings.marginTop + pageHeaderHeight}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header .iread-bleed-image svg { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
-  el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
+  el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; overscroll-behavior-x: none !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
 }
 
 type ReaderPanel = 'toc' | 'notes' | 'progress' | 'display' | 'more' | 'search' | 'compose' | null;
@@ -2490,6 +2575,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     const container = host.current!;
     const controller = new AbortController();
     const { signal } = controller;
+    const edgeGuardedDocs = new WeakSet<Document>();
     const appearance = appearanceRef.current;
     setPageHeaderCovered(false);
     const persist = (fraction: number, cfi?: string, index?: number) => {
@@ -2694,9 +2780,47 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             }
             doc.addEventListener('contextmenu', contextEvent => contextEvent.preventDefault(), { signal });
             doc.documentElement.dataset.ireadPage = String(index);
+            const remarkBleedHeader = () => {
+              if (signal.aborted) return;
+              markLargeImagePage(doc);
+              const hasBleed = doc.documentElement.classList.contains('iread-bleed-header');
+              setPageHeaderCovered(hasBleed && (el.renderer.page ?? 1) <= 1);
+              if (hasBleed && (el.renderer.page ?? 1) <= 1 && el.renderer.getAttribute('flow') !== 'scrolled') {
+                const headerHeight = (el.closest('.reader-shell')?.querySelector('.reader-page-header') as HTMLElement | null)
+                  ?.getBoundingClientRect().height ?? 0;
+                const view = doc.defaultView;
+                for (const image of doc.querySelectorAll<HTMLElement>('.iread-bleed-image')) {
+                  const rect = image.getBoundingClientRect();
+                  if (!rect.height || !view) continue;
+                  const current = Number.parseFloat(view.getComputedStyle(image).marginTop) || 0;
+                  const delta = -headerHeight - rect.top;
+                  if (Math.abs(delta) > .5) {
+                    image.style.setProperty('margin-top', `${current + delta}px`, 'important');
+                  }
+                }
+              }
+            };
             markLargeImagePage(doc);
             setPageHeaderCovered(doc.documentElement.classList.contains('iread-bleed-header')
               && (el.renderer.page ?? 1) <= 1);
+            // Chapter head images are often decoded after the section load
+            // event. Mark the page again once the image is actually available.
+            requestAnimationFrame(remarkBleedHeader);
+            window.setTimeout(remarkBleedHeader, 350);
+            window.setTimeout(remarkBleedHeader, 1200);
+            const pendingImages = Array.from(doc.querySelectorAll('img')).filter(image => !image.complete);
+            if (pendingImages.length) {
+              void Promise.all(pendingImages.map(image => new Promise<void>(resolve => {
+                image.addEventListener('load', () => resolve(), { once: true });
+                image.addEventListener('error', () => resolve(), { once: true });
+              }))).then(() => { if (!signal.aborted) requestAnimationFrame(remarkBleedHeader); });
+            }
+            if (!edgeGuardedDocs.has(doc)) {
+              edgeGuardedDocs.add(doc);
+              installEdgeBackGesture(doc, () => true, () => {
+                window.dispatchEvent(new Event('iread-edge-back'));
+              }, signal);
+            }
             if (el.isFixedLayout) {
               setFixedLayout(true);
               const current = appearanceRef.current;
