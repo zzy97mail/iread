@@ -10,7 +10,7 @@ import { countChineseChars, decodeText, formatCount, SUPPORTED_FORMATS } from '.
 import { Admin, PasswordChange } from './Admin';
 import { Stats } from './Stats';
 import { Home } from './Home';
-import { BookOpenOverlay } from './BookOpenOverlay';
+import { BookOpenOverlay, type BookOpenOrigin } from './BookOpenOverlay';
 import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText, textAnchor } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
@@ -77,7 +77,7 @@ export default function App() {
   settingsRef.current = settings;
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [reading, setReading] = useState<{ book: Book; settings: ReaderSettings; anchor?: { cfi?: string; fraction?: number; locator?: PdfLocator } } | null>(null);
-  const [openingBook, setOpeningBook] = useState<Book | null>(null);
+  const [openingBook, setOpeningBook] = useState<{ book: Book; origin?: BookOpenOrigin } | null>(null);
   const openingTimer = useRef<number | undefined>(undefined);
   const pageRef = useRef(page); pageRef.current = page;
   const readingRef = useRef(reading); readingRef.current = reading;
@@ -469,9 +469,11 @@ export default function App() {
   if (reading) return <>
     <Reader book={reading.book} settings={reading.settings} fonts={fonts} anchor={reading.anchor}
       onSettings={applySettingsPatch} onClose={closeReader} />
-    {openingBook && <BookOpenOverlay book={openingBook} />}
+    {openingBook && <BookOpenOverlay book={openingBook.book} origin={openingBook.origin} />}
   </>;
-  const continueBook = async (book: Book) => {
+  const continueBook = async (book: Book, source?: HTMLElement) => {
+    const rect = source?.getBoundingClientRect();
+    const origin = rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : undefined;
     let target = book;
     if (book.source === 'server') {
       if (offline) { setToast('离线时无法打开云端书籍'); return; }
@@ -507,9 +509,9 @@ export default function App() {
     savePageScroll();
     setReading({ book: target, settings });
     if (!settings.eink && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setOpeningBook(target);
+      setOpeningBook({ book: target, origin });
       if (openingTimer.current) window.clearTimeout(openingTimer.current);
-      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 900);
+      openingTimer.current = window.setTimeout(() => setOpeningBook(null), 1300);
     }
   };
   const uiStyle = settings.uiFont && settings.uiFont !== 'default'
@@ -584,9 +586,9 @@ export default function App() {
     </header>
     <main className="main-area">
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
-      {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={book => void continueBook(book)}
+      {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={(book, source) => void continueBook(book, source)}
         onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} onYearReport={() => { setStatsReportYear(new Date().getFullYear()); goPage('stats'); }} />}
-      {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={book => void continueBook(book)} onReadingArchive={openReadingArchive} reload={load} notify={setToast} offline={offline} importItems={importItems} onRetryImports={retryImports} onDismissImports={() => setImportItems([])} />}
+      {page === 'shelf' && <Shelf books={books} bookInfoSource={settings.bookInfoSource} onImport={handleImport} onOpen={(book, source) => void continueBook(book, source)} onReadingArchive={openReadingArchive} reload={load} notify={setToast} offline={offline} importItems={importItems} onRetryImports={retryImports} onDismissImports={() => setImportItems([])} />}
       {page === 'notes' && <Notes books={recordBooks} theme={settings.theme} onOpen={(bookId, anchor) => {
         const book = recordBooks.find(b => b.id === bookId);
         if (!book || book.deleted) return setToast('这本书已从书架移除，仅保留阅读记录');
@@ -845,7 +847,7 @@ function DeleteBookSheet({ book, offline, onClose, onConfirm }: {
 }
 
 function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, reload, notify, offline, importItems, onRetryImports, onDismissImports }: {
-  books: Book[]; bookInfoSource: ReaderSettings['bookInfoSource']; onImport: (files: File[]) => void; onOpen: (book: Book) => void; onReadingArchive: (book: Book) => void;
+  books: Book[]; bookInfoSource: ReaderSettings['bookInfoSource']; onImport: (files: File[]) => void; onOpen: (book: Book, source?: HTMLElement) => void; onReadingArchive: (book: Book) => void;
   reload: () => Promise<void>; notify: (message: string) => void; offline: boolean;
   importItems: ImportItem[]; onRetryImports: () => void; onDismissImports: () => void;
 }) {
@@ -1221,7 +1223,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
         }
         setCardMenu(book);
       }}>
-      <button className="cover" aria-label={`${remote ? '下载' : '阅读'}《${displayTitle(book)}》`} disabled={remote && (offline || !!busy)} onClick={() => remote ? void download(book) : onOpen(book)}>
+      <button className="cover" aria-label={`${remote ? '下载' : '阅读'}《${displayTitle(book)}》`} disabled={remote && (offline || !!busy)} onClick={event => remote ? void download(book) : onOpen(book, event.currentTarget)}>
         {book.cover ? <img className="cover-image" src={book.cover} alt="" /> : <><span>{displayTitle(book).slice(0, 1)}</span><small>{formatLabel[book.format] || book.format.toUpperCase()}</small></>}
       </button>
       <div className="book-meta"><h3 title={displayTitle(book)}>{displayTitle(book)}</h3>

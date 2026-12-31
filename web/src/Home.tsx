@@ -20,7 +20,7 @@ function homeDuration(seconds: number): string {
 export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
   books: Book[];
   goals: ReadingGoalSettings;
-  onOpen: (book: Book) => void;
+  onOpen: (book: Book, source?: HTMLElement) => void;
   onShelf: () => void;
   onSetup: () => void;
   onYearReport: () => void;
@@ -68,7 +68,7 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
 
     <section className="home-reading" aria-label="正在阅读">
       {readingBooks.length ? <div className="home-reading-scroll">
-        {readingBooks.map(book => <button key={book.id} type="button" className="home-book-card" onClick={() => onOpen(book)}
+        {readingBooks.map(book => <button key={book.id} type="button" className="home-book-card" onClick={event => onOpen(book, event.currentTarget)}
           aria-label={`${book.rereading ? '继续二刷' : '继续阅读'}《${book.title}》`}>
           <span className="home-book-cover">
             {book.cover ? <img src={book.cover} alt="" /> : <span>{book.title.slice(0, 1)}</span>}
@@ -100,7 +100,7 @@ export function Home({ books, goals, onOpen, onShelf, onSetup, onYearReport }: {
       {finishedBooks.length ? <div className="home-finished-shelves">
         {finishedRows.map((row, rowIndex) => <div className="home-finished-shelf" key={rowIndex}>
           <div className="home-finished-row">
-            {row.map(book => <button key={book.id} type="button" className="home-finished-book" onClick={() => onOpen(book)} aria-label={`打开《${book.title}》`}>
+            {row.map(book => <button key={book.id} type="button" className="home-finished-book" onClick={event => onOpen(book, event.currentTarget)} aria-label={`打开《${book.title}》`}>
               <span className="home-finished-cover">{book.cover ? <img src={book.cover} alt="" /> : <span>{book.title.slice(0, 1)}</span>}</span>
             </button>)}
           </div>

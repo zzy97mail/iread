@@ -1,35 +1,33 @@
-/* v0.19.1 opening transition: a closed cover swings open around its spine,
- * revealing a paper page while the reader mounts underneath. */
+/* v0.19.2 opening transition: the clicked cover starts at its real screen rect,
+ * zooms toward the center, swings open around the spine, then the paper page
+ * expands to cover the viewport as the reader appears underneath. */
 .book-open-overlay {
   position: fixed;
   inset: 0;
   z-index: 10000;
   display: grid;
   place-items: center;
-  align-content: center;
-  gap: 26px;
-  padding: 24px;
-  background:
-    radial-gradient(circle at 50% 40%, rgba(76, 60, 39, .92), transparent 46%),
-    #141210;
+  overflow: hidden;
+  background: transparent;
   pointer-events: none;
-  animation: book-open-overlay-out .9s ease both;
+  animation: book-open-overlay-out 1.3s ease both;
 }
-.book-open-glow {
+.book-open-backdrop {
   position: absolute;
-  width: min(72vw, 420px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 245, 220, .15), transparent 66%);
-  filter: blur(4px);
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(76, 60, 39, .94), transparent 48%),
+    #141210;
+  animation: book-open-backdrop 1.3s ease both;
 }
 .book-open-stage {
   position: relative;
   z-index: 1;
-  width: min(230px, 55vw);
-  aspect-ratio: 2 / 3;
+  width: var(--open-w);
+  height: var(--open-h);
   perspective: 1500px;
-  animation: book-open-stage-rise .9s cubic-bezier(.2, .75, .2, 1) both;
+  transform-origin: center;
+  animation: book-open-stage-grow 1.3s cubic-bezier(.22, .72, .18, 1) both;
 }
 .book-open-book {
   position: relative;
@@ -37,6 +35,7 @@
   height: 100%;
   transform-style: preserve-3d;
   filter: drop-shadow(0 28px 34px rgba(0, 0, 0, .38));
+  animation: book-open-book-shadow 1.3s ease both;
 }
 .book-open-page-stack,
 .book-open-page,
@@ -49,6 +48,7 @@
   transform: translate(9px, 6px);
   background: #d8d0bf;
   box-shadow: 6px 4px 0 #c8beab, 10px 8px 0 #b9ad98;
+  animation: book-open-stack-out 1.3s ease both;
 }
 .book-open-page {
   overflow: hidden;
@@ -85,7 +85,7 @@
 .book-open-leaf {
   transform-origin: left center;
   transform-style: preserve-3d;
-  animation: book-open-cover-turn .9s cubic-bezier(.25, .7, .25, 1) both;
+  animation: book-open-cover-turn 1.3s cubic-bezier(.28, .65, .22, 1) both;
 }
 .book-open-cover-front,
 .book-open-cover-back {
@@ -129,7 +129,7 @@
   position: absolute;
   inset: 0;
   background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.2) 47%, transparent 62%);
-  animation: book-open-sheen .9s ease both;
+  animation: book-open-sheen 1.3s ease both;
 }
 .book-open-cover-back {
   display: flex;
@@ -151,43 +151,50 @@
   );
   mask-image: linear-gradient(to bottom, rgba(0,0,0,.8), transparent 95%);
 }
-.book-open-caption {
-  position: relative;
-  z-index: 1;
-  max-width: min(76vw, 340px);
-  overflow: hidden;
-  color: rgba(255, 250, 240, .88);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1px 8px rgba(0,0,0,.4);
-  animation: book-open-caption-in .9s ease both;
-}
 @keyframes book-open-overlay-out {
-  0%, 70% { opacity: 1; }
+  0%, 92% { opacity: 1; }
   100% { opacity: 0; }
 }
-@keyframes book-open-stage-rise {
-  0% { opacity: 0; transform: translateY(18px) scale(.84) rotate(-1.5deg); }
-  16% { opacity: 1; transform: translateY(0) scale(.96) rotate(0deg); }
-  28% { transform: translateY(0) scale(1); }
-  76% { opacity: 1; transform: translateY(-4px) scale(1.035); }
-  100% { opacity: 0; transform: translateY(-10px) scale(1.065); }
+@keyframes book-open-backdrop {
+  0%, 4% { opacity: 0; }
+  22%, 88% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes book-open-stage-grow {
+  0% {
+    opacity: 0;
+    transform: translate(var(--from-x), var(--from-y)) scale(var(--from-sx), var(--from-sy));
+  }
+  6% { opacity: 1; }
+  36% { transform: translate(0, 0) scale(1); }
+  58% { transform: translate(0, 0) scale(1.025); }
+  94% {
+    opacity: 1;
+    transform: translate(0, 0) scale(var(--fill-scale));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(0, 0) scale(var(--fill-scale));
+  }
 }
 @keyframes book-open-cover-turn {
-  0%, 18% { transform: rotateY(0deg); }
-  58% { transform: rotateY(-148deg); }
-  82%, 100% { transform: rotateY(-174deg); }
+  0%, 28% { transform: rotateY(0deg); }
+  58% { transform: rotateY(-150deg); }
+  70%, 100% { transform: rotateY(-178deg); }
+}
+@keyframes book-open-book-shadow {
+  0%, 30% { filter: drop-shadow(0 16px 18px rgba(0, 0, 0, .35)); }
+  58%, 78% { filter: drop-shadow(0 28px 34px rgba(0, 0, 0, .38)); }
+  100% { filter: none; }
+}
+@keyframes book-open-stack-out {
+  0%, 66% { opacity: 1; }
+  78%, 100% { opacity: 0; }
 }
 @keyframes book-open-sheen {
-  0%, 20% { opacity: .35; transform: translateX(-12%); }
-  60% { opacity: .95; transform: translateX(8%); }
-  100% { opacity: 0; transform: translateX(18%); }
-}
-@keyframes book-open-caption-in {
-  0% { opacity: 0; transform: translateY(5px); }
-  25%, 78% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(-3px); }
+  0%, 24% { opacity: .35; transform: translateX(-12%); }
+  50% { opacity: .95; transform: translateX(8%); }
+  62%, 100% { opacity: 0; transform: translateX(18%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .book-open-overlay { display: none; }

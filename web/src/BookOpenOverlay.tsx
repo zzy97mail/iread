@@ -1,12 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A short, purely cosmetic cover-opening transition. It does not gate reading:
-// the reader is already loading underneath and all pointer events pass through.
+// Cosmetic open-book transition. The reader is already loading underneath and
+// all pointer events pass through, so this never gates reading.
+import type { CSSProperties } from 'react';
 import type { Book } from './types';
 import './book-open.css';
 
-export function BookOpenOverlay({ book }: { book: Book }) {
-  return <div className="book-open-overlay" aria-hidden="true">
-    <div className="book-open-glow" />
+export type BookOpenOrigin = { x: number; y: number; width: number; height: number };
+
+export function BookOpenOverlay({ book, origin }: { book: Book; origin?: BookOpenOrigin }) {
+  const viewportWidth = window.innerWidth || 390;
+  const viewportHeight = window.innerHeight || 844;
+  const openWidth = Math.min(230, viewportWidth * 0.55);
+  const openHeight = openWidth * 1.5;
+  const centerX = viewportWidth / 2;
+  const centerY = viewportHeight / 2;
+  const from = origin && origin.width > 0 && origin.height > 0
+    ? {
+      x: origin.x + origin.width / 2 - centerX,
+      y: origin.y + origin.height / 2 - centerY,
+      sx: origin.width / openWidth,
+      sy: origin.height / openHeight,
+    }
+    : { x: 0, y: 24, sx: 0.84, sy: 0.84 };
+  const fillScale = Math.max(viewportWidth / openWidth, viewportHeight / openHeight) * 1.02;
+  const style = {
+    '--open-w': `${openWidth}px`,
+    '--open-h': `${openHeight}px`,
+    '--from-x': `${from.x}px`,
+    '--from-y': `${from.y}px`,
+    '--from-sx': String(from.sx),
+    '--from-sy': String(from.sy),
+    '--fill-scale': String(fillScale),
+  } as CSSProperties;
+  return <div className="book-open-overlay" aria-hidden="true" style={style}>
+    <div className="book-open-backdrop" />
     <div className="book-open-stage">
       <div className="book-open-book">
         <div className="book-open-page-stack" />
@@ -28,6 +55,5 @@ export function BookOpenOverlay({ book }: { book: Book }) {
         </div>
       </div>
     </div>
-    <div className="book-open-caption">{book.title}</div>
   </div>;
 }
