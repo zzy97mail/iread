@@ -1,6 +1,11 @@
 # iRead
 
-iRead 是自托管的个人阅读器。当前为 0.19.9 预览版：Go 服务端内嵌 Web 阅读器；用户书籍、字体、阅读记录和进度按账号存放在文件目录中，SQLite 只用于账号与登录等管理信息，不需要官方账号。不含书城、广告、AI 或社交功能。
+iRead 是自托管的个人阅读器。当前为 0.19.10 预览版：Go 服务端内嵌 Web 阅读器；用户书籍、字体、阅读记录和进度按账号存放在文件目录中，SQLite 只用于账号与登录等管理信息，不需要官方账号。不含书城、广告、AI 或社交功能。
+
+### 0.19.10 更新摘要
+
+- 修复章节头图仍留页头空白的问题：头图页现在把页头行从布局中移除，阅读 iframe 从页面最顶部开始；头图不再被 iframe 上边界裁掉。已用实际《全职高手》的“第2章 C区47号”验证，头图顶部像素到页面顶部。
+- 安卓返回向右滑出是 Chrome/Android 的原生页面返回转场；网页侧无法关闭该系统/浏览器动画（Chromium 官方标记为预期行为）。应用侧保留正常返回和关闭动画，并继续尝试拦截浏览器可接收到的左边缘手势。
 
 ### 0.19.9 更新摘要
 
@@ -167,7 +172,7 @@ iRead 是自托管的个人阅读器。当前为 0.19.9 预览版：Go 服务端
 ## 直接试用（x86-64）
 
 - **Windows**：将压缩包完整解压到可写目录，双击 `Start-iRead.cmd`。保持终端窗口打开，停止时按 Ctrl+C。也可在 PowerShell 中执行 `./iread-windows-amd64.exe -data ./data`。
-- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.19.9_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
+- **Debian / Ubuntu**：在下载目录运行 `sudo apt install ./iread-server_0.19.10_amd64.deb`，再以普通用户运行 `iread-server -data "$HOME/.local/share/iread"`。安装包不创建系统服务，不自动启动。也可以对独立二进制执行 `chmod +x ./iread-linux-amd64` 后直接启动。
 - **Docker / Compose**：在仓库根目录执行 `docker compose up -d --build`，然后访问 <http://127.0.0.1:8787>。数据保存在 `iread-data` 卷；初始管理员密码用 `docker compose logs iread` 查看，或在首次启动前设置 `IREAD_ADMIN_PASSWORD`。Compose 默认只映射到本机回环地址，外部访问请配置 HTTPS 反向代理。
 - **打开阅读器**：在同一台电脑访问 <http://127.0.0.1:8787>。初始管理员是 `admin`，随机密码只在首次启动时打印，首次登录必须改密并重新登录。建议用单独的普通账号阅读。默认开放注册，每个账号默认配额 10 GiB，可在管理控制台调整。
 - **在其他设备阅读**：只需部署一套服务端。默认仅监听回环地址；在同主机配置 HTTPS 反向代理至 `127.0.0.1:8787`，从各设备访问同一 HTTPS 地址。请使用独立域名的根路径，勿直接暴露 HTTP 服务。更换数据目录或服务器时请换用独立浏览器配置文件，避免旧本地缓存与新账号 ID 混用。

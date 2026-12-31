@@ -773,8 +773,9 @@
 /* Page header, content and footer share one transform for page turns. */
 .reader-page { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; will-change: transform; }
 
-/* Keep the header row in layout while a chapter head image covers it. */
-.reader-shell.header-covered .reader-page-header { visibility: hidden; }
+/* On a chapter head-image page the header row itself must leave the layout,
+ * otherwise the iframe is clipped below it and the image cannot cover the top. */
+.reader-shell.header-covered .reader-page-header { display: none; }
 
 .reader-time-estimate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--reader-line); border-radius: 10px; }
 .reader-time-estimate > div { display: grid; gap: 3px; min-width: 0; }
