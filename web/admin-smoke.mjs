@@ -41,6 +41,8 @@ try {
   await page.getByRole('heading', { name: '存储与缓存' }).waitFor();
   await page.getByLabel('新目录').waitFor();
   await page.getByText('当前账号目录', { exact: true }).waitFor();
+  await page.getByText('存储配额', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '导出账号数据' }).waitFor();
   await button(page, '返回我的').click();
   await button(page, '管理控制台').click();
   const registration = page.getByRole('switch', { name: '自助注册' });
@@ -113,6 +115,8 @@ try {
   await page.getByRole('listitem').filter({ hasText: 'admin' }).first().waitFor();
   await button(page, '存储').click();
   await page.getByText('文件占用').waitFor();
+  await page.getByRole('heading', { name: '在线备份' }).waitFor();
+  await page.getByRole('button', { name: '检查完整性' }).waitFor();
   await button(page, '审计日志').click();
   await page.getByRole('listitem').filter({ hasText: 'admin_delete_user' }).filter({ hasText: name }).waitFor();
   assert.deepEqual(errors, []);

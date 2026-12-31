@@ -287,6 +287,80 @@ export function adminStorage() {
   return request<Record<string, unknown>>('/admin/storage');
 }
 export function adminStorageTest() { return request<{ ok: boolean; error?: string }>('/admin/storage/test', { method: 'POST' }); }
+export interface StorageBackend {
+  id: string; kind: 'local' | 'webdav' | 's3'; name: string; active: boolean;
+  createdAt: number; updatedAt: number;
+  config: {
+    webdavUrl?: string; webdavUser?: string; webdavPrefix?: string; webdavPassSet?: boolean;
+    s3Endpoint?: string; s3Bucket?: string; s3Region?: string; s3UseSSL?: boolean;
+    s3AccessKey?: string; s3SecretKeySet?: boolean;
+  };
+}
+export interface StorageJob {
+  id: string; kind: string; state: 'running' | 'paused' | 'failed' | 'done' | 'canceled';
+  sourceId?: string; targetId?: string; total: number; done: number; failed: number;
+  bytesTotal: number; bytesDone: number; error?: string; createdAt: number; updatedAt: number; finishedAt?: number;
+}
+export function adminStorageBackends() { return request<{ backends: StorageBackend[]; activeId: string }>('/admin/storage/backends'); }
+export function adminCreateStorageBackend(input: { kind: string; name: string; config: Record<string, unknown> }) {
+  return request<{ backend: StorageBackend }>('/admin/storage/backends', { method: 'POST', body: JSON.stringify(input) });
+}
+export function adminUpdateStorageBackend(id: string, input: { kind: string; name: string; config: Record<string, unknown> }) {
+  return request<{ backend: StorageBackend }>(`/admin/storage/backends/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) });
+}
+export function adminDeleteStorageBackend(id: string) {
+  return request<{ ok: boolean }>(`/admin/storage/backends/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+export function adminTestStorageBackend(id: string) {
+  return request<{ ok: boolean; error?: string }>(`/admin/storage/backends/${encodeURIComponent(id)}/test`, { method: 'POST' });
+}
+export function adminActivateStorageBackend(id: string) {
+  return request<{ ok: boolean; activeId: string }>(`/admin/storage/backends/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+}
+export function adminStorageJobs() { return request<{ jobs: StorageJob[]; busy: boolean }>('/admin/storage/jobs'); }
+export function adminStartStorageJob(kind: string, targetId: string) {
+  return request<{ job: StorageJob }>('/admin/storage/jobs', { method: 'POST', body: JSON.stringify({ kind, targetId }) });
+}
+export function adminStorageJobAction(id: string, action: 'pause' | 'resume' | 'cancel') {
+  return request<{ job: StorageJob }>(`/admin/storage/jobs/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+}
+export interface BackupInfo {
+  filename: string; size: number; createdAt: number;
+}
+export function adminBackups() { return request<{ backups: BackupInfo[]; busy: boolean; restoring: boolean }>('/admin/backups'); }
+export function adminStartBackup() {
+  return request<{ job: StorageJob }>('/admin/backups', { method: 'POST' });
+}
+export function adminDeleteBackup(filename: string) {
+  return request<{ ok: boolean }>(`/admin/backups/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+}
+export async function adminUploadBackup(file: File) {
+  const token = getToken();
+  const res = await fetch('/api/admin/backups/upload', {
+    method: 'POST',
+    body: file,
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId(), 'X-Device-Platform': detectPlatform(), 'X-Device-Name': detectDeviceName(), 'Content-Type': 'application/gzip' },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.json() as Promise<{ filename: string; size: number }>;
+}
+export async function adminDownloadBackup(filename: string): Promise<Blob> {
+  const token = getToken();
+  const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}`, {
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.blob();
+}
+export async function adminRestoreBackup(filename: string) {
+  const token = getToken();
+  const res = await fetch(`/api/admin/backups/${encodeURIComponent(filename)}/restore`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId(), 'X-Device-Platform': detectPlatform(), 'X-Device-Name': detectDeviceName() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.json() as Promise<{ ok: boolean; users: number; blobs: number; bytes: number; userDir: string; preRestore: string; syncBase: number }>;
+}
 export function adminAudit(limit = 100) {
   return request<{ entries: { id: number; at: number; username: string; action: string; detail: string }[] }>(`/admin/audit?limit=${limit}`);
 }
@@ -300,10 +374,44 @@ export interface MyStorage {
   layout: string[];
   size: number;
   folders: Record<string, number>;
+  usedBytes: number;
+  quotaBytes: number;
+  cacheBytes: number;
+  cacheLimitBytes: number;
+  backupBytes: number;
+  tempBytes: number;
+  backend: string;
+  backendName: string;
+  jobs: StorageJob[];
+  busy: boolean;
 }
 export function myStorage() { return request<MyStorage>('/me/storage'); }
+export function cleanupMyStorageCache() {
+  return request<{ ok: boolean; clearedBytes: number }>('/me/storage/cleanup', { method: 'POST' });
+}
+export async function exportMyAccount(): Promise<Blob> {
+  const token = getToken();
+  const res = await fetch('/api/me/export', {
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.blob();
+}
+export function adminClearStorageCache() {
+  return request<{ ok: boolean; clearedBytes: number }>('/admin/storage/cache/cleanup', { method: 'POST' });
+}
+export interface StorageIntegrityIssue { id: string; userId: number; sha256?: string; kind?: string; error?: string; }
+export interface StorageIntegrityReport {
+  checked: number; ok: number; missing: number; mismatch: number;
+  missingItems: StorageIntegrityIssue[]; mismatchItems: StorageIntegrityIssue[];
+  orphanCache: number; orphanCacheBytes: number; orphanLocal: number; orphanLocalBytes: number;
+  truncated: boolean; finishedAt: number;
+}
+export function adminStorageIntegrity() {
+  return request<StorageIntegrityReport>('/admin/storage/integrity', { method: 'POST' });
+}
 export function adminSetUsersRoot(usersRoot: string) {
-  return request<{ ok: boolean; usersRoot: string; oldRoot?: string; unchanged?: boolean }>('/admin/storage', {
+  return request<{ ok: boolean; usersRoot?: string; unchanged?: boolean; job?: StorageJob }>('/admin/storage', {
     method: 'PATCH', body: JSON.stringify({ usersRoot }),
   });
 }

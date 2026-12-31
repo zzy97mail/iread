@@ -14,18 +14,78 @@ func (s *Server) handleMyStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := userFrom(r)
+	backendKind := s.cfg.StorageBackend
+	backendName := backendKind
+	if row, err := s.store.storageBackendRow(s.activeBackendID); err == nil && row != nil {
+		backendKind = row.Kind
+		backendName = row.Name
+	}
+	jobs, _ := s.store.activeStorageJobs()
+	var backupBytes int64
+	if backups, err := s.backupFiles(); err == nil {
+		for _, backup := range backups {
+			backupBytes += backup.Size
+		}
+	}
+	_, tempBytes, _ := dirStats(s.blobCacheTemp())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"usersRoot": s.files.Root(),
-		"userDir":   s.files.UserDir(u.ID),
-		"layout":    userFolderNames(),
-		"size":      s.files.Size(u.ID),
-		"folders":   s.files.FolderSizes(u.ID),
+		"usersRoot":       s.files.Root(),
+		"userDir":         s.files.UserDir(u.ID),
+		"layout":          userFolderNames(),
+		"size":            s.files.Size(u.ID),
+		"folders":         s.files.FolderSizes(u.ID),
+		"usedBytes":       s.store.userUsedBytes(u.ID),
+		"quotaBytes":      s.store.userQuotaBytes(u.ID),
+		"cacheBytes":      s.cacheSizeForUser(u.ID),
+		"cacheLimitBytes": s.cfg.BlobCacheBytes,
+		"backupBytes":     backupBytes, "tempBytes": tempBytes,
+		"backend": backendKind, "backendName": backendName,
+		"jobs": jobs, "busy": s.storageWritesBlocked(),
 	})
+}
+
+func (s *Server) handleMyStorageCleanup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	if s.storageWritesBlocked() || s.restoreActive.Load() {
+		writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储任务或数据恢复进行中，暂时不能清理缓存")
+		return
+	}
+	u := userFrom(r)
+	cleared, err := s.clearUserBlobCache(u.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "清理缓存失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clearedBytes": cleared})
+}
+
+func (s *Server) handleAdminStorageCacheCleanup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	if s.storageWritesBlocked() || s.restoreActive.Load() {
+		writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储任务或数据恢复进行中，暂时不能清理缓存")
+		return
+	}
+	cleared, err := s.clearBlobCache()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "清理缓存失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clearedBytes": cleared})
 }
 
 func (s *Server) handleAdminStorageChange(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPatch && r.Method != http.MethodPost {
 		methodNotAllowed(w)
+		return
+	}
+	if s.storageWritesBlocked() || s.restoreActive.Load() {
+		writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储任务或数据恢复进行中，暂时不能迁移数据目录")
 		return
 	}
 	var req struct {
@@ -35,54 +95,31 @@ func (s *Server) handleAdminStorageChange(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "bad_request", "请填写用户数据目录")
 		return
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
 	oldRoot := s.files.Root()
-	newRoot := strings.TrimSpace(req.UsersRoot)
-	if !filepath.IsAbs(newRoot) {
-		writeErr(w, http.StatusBadRequest, "bad_request", "请填写绝对目录路径")
-		return
-	}
-	newRoot = filepath.Clean(newRoot)
+	newRoot := filepath.Clean(strings.TrimSpace(req.UsersRoot))
 	if newRoot == filepath.Clean(oldRoot) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "usersRoot": newRoot, "unchanged": true})
 		return
 	}
-	if nestedPath(oldRoot, newRoot) || nestedPath(newRoot, oldRoot) {
-		writeErr(w, http.StatusBadRequest, "bad_request", "新旧目录不能互相包含")
+	if err := validateMoveRootTarget(oldRoot, newRoot); err != nil {
+		message := err.Error()
+		code := http.StatusBadRequest
+		if message == "目标目录非空，请选择空目录或新建目录" {
+			code = http.StatusConflict
+		}
+		if message == "unchanged" {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "usersRoot": newRoot, "unchanged": true})
+			return
+		}
+		writeErr(w, code, "bad_request", message)
 		return
 	}
-	if entries, err := os.ReadDir(newRoot); err == nil && len(entries) > 0 {
-		writeErr(w, http.StatusConflict, "not_empty", "目标目录非空，请选择空目录或新建目录")
-		return
-	} else if err != nil && !os.IsNotExist(err) {
-		writeErr(w, http.StatusBadRequest, "io_error", err.Error())
+	job, err := s.startMoveRootJob(newRoot)
+	if err != nil {
+		writeErr(w, http.StatusConflict, "storage_job", err.Error())
 		return
 	}
-	if err := os.MkdirAll(newRoot, 0o755); err != nil {
-		writeErr(w, http.StatusBadRequest, "io_error", "无法创建目标目录")
-		return
-	}
-	if err := copyDir(oldRoot, newRoot); err != nil {
-		_ = os.RemoveAll(newRoot)
-		writeErr(w, http.StatusInternalServerError, "io_error", "迁移用户文件失败")
-		return
-	}
-	if err := verifyCopiedDir(oldRoot, newRoot); err != nil {
-		_ = os.RemoveAll(newRoot)
-		writeErr(w, http.StatusInternalServerError, "io_error", "迁移用户文件校验失败")
-		return
-	}
-	if err := s.store.setSetting("user_data_dir", newRoot); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db_error", "保存目录设置失败")
-		return
-	}
-	s.files.SetRoot(newRoot)
-	if s.cfg.StorageBackend == "" || strings.EqualFold(s.cfg.StorageBackend, "local") {
-		s.cfg.StorageLocalDir = newRoot
-		s.blobs = &localBackend{dir: newRoot}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "usersRoot": newRoot, "oldRoot": oldRoot})
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "job": job})
 }
 
 func copyDir(from, to string) error {

@@ -35,6 +35,7 @@ type Config struct {
 	DirectMode        string // proxy | direct
 	PresignEnabled    bool
 	SyncRetentionDays int64
+	BlobCacheBytes    int64
 }
 
 func envOr(key, def string) string {
@@ -78,7 +79,9 @@ func loadConfig() *Config {
 	flag.Int64Var(&c.DefaultQuotaGB, "quota-gb", envInt64("IREAD_DEFAULT_USER_QUOTA_GB", 10), "default per-user quota in GB")
 	flag.StringVar(&c.StorageBackend, "storage", envOr("IREAD_STORAGE", "local"), "blob backend: local | webdav | s3")
 	flag.Int64Var(&c.SyncRetentionDays, "sync-retention-days", envInt64("IREAD_SYNC_RETENTION_DAYS", 90), "sync history retention in days; 0 disables compaction")
+	flag.Int64Var(&c.BlobCacheBytes, "blob-cache-mb", envInt64("IREAD_BLOB_CACHE_MB", 2048), "remote blob cache size in MiB; 0 disables")
 	flag.Parse()
+	c.BlobCacheBytes *= 1 << 20
 
 	abs, err := filepath.Abs(c.DataDir)
 	if err == nil {

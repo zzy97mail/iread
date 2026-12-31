@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,17 +21,26 @@ import (
 var embeddedWeb embed.FS
 
 type Server struct {
-	uploadLocks  [64]sync.Mutex
-	loginMu      sync.Mutex
-	loginTries   map[string]*loginAttempt
-	cfg          *Config
-	store        *Store
-	files        *UserFolders
-	contentLocks [64]sync.Mutex
-	storageMu    sync.RWMutex
-	blobs        BlobBackend
-	webFS        fs.FS
-	mux          *http.ServeMux
+	uploadLocks           [64]sync.Mutex
+	loginMu               sync.Mutex
+	loginTries            map[string]*loginAttempt
+	cfg                   *Config
+	store                 *Store
+	files                 *UserFolders
+	contentLocks          [64]sync.Mutex
+	storageMu             sync.RWMutex
+	blobs                 BlobBackend
+	configKey             []byte
+	activeBackendID       string
+	blobPoolMu            sync.Mutex
+	blobPool              map[string]BlobBackend
+	storageActivityMu     sync.RWMutex
+	storageActivity       *storageActivity
+	storageJobWorkerState storageJobWorkerState
+	restoreMu             sync.RWMutex
+	restoreActive         atomic.Bool
+	webFS                 fs.FS
+	mux                   *http.ServeMux
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -63,12 +73,23 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/blobs/", s.requireAuth(s.handleBlobByID))
 	m.HandleFunc("/api/settings", s.requireAuth(s.handleClientSettings))
 	m.HandleFunc("/api/me/storage", s.requireAuth(s.handleMyStorage))
+	m.HandleFunc("/api/me/storage/cleanup", s.requireAuth(s.handleMyStorageCleanup))
+	m.HandleFunc("/api/me/export", s.requireAuth(s.handleMyExport))
 	m.HandleFunc("/api/admin/stats", s.requireAdmin(s.handleAdminStats))
 	m.HandleFunc("/api/admin/users", s.requireAdmin(s.handleAdminUsers))
 	m.HandleFunc("/api/admin/users/", s.requireAdmin(s.handleAdminUserByID))
 	m.HandleFunc("/api/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	m.HandleFunc("/api/admin/storage", s.requireAdmin(s.handleAdminStorage))
 	m.HandleFunc("/api/admin/storage/test", s.requireAdmin(s.handleAdminStorageTest))
+	m.HandleFunc("/api/admin/storage/cache/cleanup", s.requireAdmin(s.handleAdminStorageCacheCleanup))
+	m.HandleFunc("/api/admin/storage/integrity", s.requireAdmin(s.handleStorageIntegrity))
+	m.HandleFunc("/api/admin/storage/backends", s.requireAdmin(s.handleStorageBackends))
+	m.HandleFunc("/api/admin/storage/backends/", s.requireAdmin(s.handleStorageBackendByID))
+	m.HandleFunc("/api/admin/storage/jobs", s.requireAdmin(s.handleStorageJobs))
+	m.HandleFunc("/api/admin/storage/jobs/", s.requireAdmin(s.handleStorageJobByID))
+	m.HandleFunc("/api/admin/backups", s.requireAdmin(s.handleBackups))
+	m.HandleFunc("/api/admin/backups/upload", s.requireAdmin(s.handleBackupUpload))
+	m.HandleFunc("/api/admin/backups/", s.requireAdmin(s.handleBackupByFilename))
 	m.HandleFunc("/api/admin/audit", s.requireAdmin(s.handleAdminAudit))
 	m.HandleFunc("/api/admin/devices", s.requireAdmin(s.handleAdminDevices))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -195,15 +216,18 @@ func (s *Server) init() error {
 	if err := os.MkdirAll(userRoot, 0o755); err != nil {
 		return err
 	}
-	if s.cfg.StorageBackend == "" || strings.EqualFold(s.cfg.StorageBackend, "local") {
-		s.cfg.StorageLocalDir = userRoot
-	}
-	be, err := newBlobBackend(s.cfg, st)
-	if err != nil {
+	if err := s.initStorageBackends(userRoot); err != nil {
 		return err
 	}
-	s.blobs = be
 	if err := s.loadUserContent(); err != nil {
+		return err
+	}
+	s.cleanupStorageTemp()
+	s.cleanupBackupTemp()
+	if s.cfg.BlobCacheBytes > 0 {
+		_, _ = s.pruneBlobCache(s.cfg.BlobCacheBytes)
+	}
+	if err := s.resumeStorageJobs(); err != nil {
 		return err
 	}
 	if v := st.getSetting("allow_register", boolStr(s.cfg.AllowRegister)); v != "" {
@@ -259,13 +283,17 @@ func main() {
 	go func() {
 		t := time.NewTicker(time.Hour)
 		for range t.C {
-			srv.store.expireSessions()
-			srv.compactSyncHistory()
+			srv.restoreMu.RLock()
+			if !srv.restoreActive.Load() {
+				srv.store.expireSessions()
+				srv.compactSyncHistory()
+			}
+			srv.restoreMu.RUnlock()
 		}
 	}()
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           withSecurity(srv.mux),
+		Handler:           withSecurity(srv.withRestoreGuard(srv.mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("iRead sync-server listening on %s (data=%s storage=%s)", cfg.Addr, cfg.DataDir, cfg.StorageBackend)
@@ -274,11 +302,40 @@ func main() {
 	}
 }
 
+func (s *Server) withRestoreGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		isRestore := strings.HasPrefix(r.URL.Path, "/api/admin/backups/") && strings.HasSuffix(r.URL.Path, "/restore")
+		if isRestore {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.restoreActive.Load() {
+			writeErr(w, http.StatusServiceUnavailable, "restore_in_progress", "数据恢复中，请稍后再试")
+			return
+		}
+		s.restoreMu.RLock()
+		defer s.restoreMu.RUnlock()
+		if s.restoreActive.Load() {
+			writeErr(w, http.StatusServiceUnavailable, "restore_in_progress", "数据恢复中，请稍后再试")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func withSecurity(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<30)
+		limit := int64(1 << 30)
+		if r.URL.Path == "/api/admin/backups/upload" {
+			limit = 32 << 30
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }

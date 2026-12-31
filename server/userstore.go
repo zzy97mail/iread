@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"sync"
 )
 
@@ -40,8 +39,8 @@ func (s *Store) importUserContent(uid int64, items []StoredItem, changes []SyncC
 		}
 	}
 	for _, blob := range blobs {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO blobs(id,user_id,sha256,size,name,kind,created_at) VALUES(?,?,?,?,?,?,?)`,
-			blob.ID, uid, blob.Sha256, blob.Size, blob.Name, blob.Kind, blob.CreatedAt); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO blobs(id,user_id,sha256,size,name,kind,created_at,backend_id) VALUES(?,?,?,?,?,?,?,?)`,
+			blob.ID, uid, blob.Sha256, blob.Size, blob.Name, blob.Kind, blob.CreatedAt, blob.BackendID); err != nil {
 			return err
 		}
 	}
@@ -54,11 +53,18 @@ func (s *Store) importUserContent(uid int64, items []StoredItem, changes []SyncC
 func (s *Store) syncSequence() {
 	var max sql.NullInt64
 	_ = s.data.QueryRow(`SELECT MAX(seq) FROM changes`).Scan(&max)
-	if !max.Valid {
+	base := max.Int64
+	if compacted := s.compactedSeq(); compacted > base {
+		// A restore raises the sync epoch by bumping sync_compacted_seq. Keep
+		// the change sequence at least that high across restarts so clients are
+		// not sent into a snapshotRequired loop.
+		base = compacted
+	}
+	if !max.Valid && base <= 0 {
 		return
 	}
 	_, _ = s.data.Exec(`DELETE FROM sqlite_sequence WHERE name='changes'`)
-	_, _ = s.data.Exec(`INSERT INTO sqlite_sequence(name,seq) VALUES('changes',?)`, max.Int64)
+	_, _ = s.data.Exec(`INSERT INTO sqlite_sequence(name,seq) VALUES('changes',?)`, base)
 }
 
 func (s *Store) exportUserContent(uid int64) ([]StoredItem, []SyncChange, []BlobMeta, error) {
@@ -101,13 +107,13 @@ func (s *Store) exportUserContent(uid int64) ([]StoredItem, []SyncChange, []Blob
 		return nil, nil, nil, err
 	}
 	blobs := []BlobMeta{}
-	rows, err = s.data.Query(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE user_id=? ORDER BY created_at`, uid)
+	rows, err = s.data.Query(`SELECT id,name,kind,sha256,size,created_at,backend_id FROM blobs WHERE user_id=? ORDER BY created_at`, uid)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var blob BlobMeta
-		if err := rows.Scan(&blob.ID, &blob.Name, &blob.Kind, &blob.Sha256, &blob.Size, &blob.CreatedAt); err != nil {
+		if err := rows.Scan(&blob.ID, &blob.Name, &blob.Kind, &blob.Sha256, &blob.Size, &blob.CreatedAt, &blob.BackendID); err != nil {
 			rows.Close()
 			return nil, nil, nil, err
 		}
@@ -148,6 +154,17 @@ func (s *Server) loadUserContent() error {
 			return fmt.Errorf("load user %d files: %w", id, err)
 		}
 		if err := s.store.importUserContent(id, items, changes, blobs); err != nil {
+			return err
+		}
+	}
+	// Old blob records predate per-blob backend references. They live on the
+	// backend that was active when this release first loaded them.
+	res, err := s.store.data.Exec(`UPDATE blobs SET backend_id=? WHERE backend_id=''`, s.activeBackendID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		if err := s.persistAllUsers(); err != nil {
 			return err
 		}
 	}
@@ -221,11 +238,12 @@ func (s *Store) deleteUserContent(uid int64) error {
 	return nil
 }
 
-// storageBlobKey keeps legacy remote keys so existing WebDAV/S3 objects stay
-// reachable. Local storage uses the per-user folder tree.
+// storageBlobKey keeps the legacy default-backend call shape for tests and
+// old code. Production code uses storageBlobKeyFor(meta.BackendID, ...).
 func (s *Server) storageBlobKey(uid int64, kind, sha string) string {
-	if s.cfg != nil && s.cfg.StorageBackend != "" && !strings.EqualFold(s.cfg.StorageBackend, "local") {
-		return legacyBlobKey(uid, kind, sha)
+	key, err := s.storageBlobKeyFor("", uid, kind, sha)
+	if err != nil {
+		return blobKey(uid, kind, sha)
 	}
-	return blobKey(uid, kind, sha)
+	return key
 }

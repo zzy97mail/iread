@@ -25,18 +25,43 @@ type BlobBackend interface {
 	Health(ctx context.Context) error
 }
 
-func newBlobBackend(cfg *Config, st *Store) (BlobBackend, error) {
-	switch strings.ToLower(cfg.StorageBackend) {
+type StorageBackendConfig struct {
+	WebDAVURL    string `json:"webdavUrl,omitempty"`
+	WebDAVUser   string `json:"webdavUser,omitempty"`
+	WebDAVPass   string `json:"webdavPass,omitempty"`
+	WebDAVPrefix string `json:"webdavPrefix,omitempty"`
+	S3Endpoint   string `json:"s3Endpoint,omitempty"`
+	S3Bucket     string `json:"s3Bucket,omitempty"`
+	S3AccessKey  string `json:"s3AccessKey,omitempty"`
+	S3SecretKey  string `json:"s3SecretKey,omitempty"`
+	S3Region     string `json:"s3Region,omitempty"`
+	S3UseSSL     bool   `json:"s3UseSSL,omitempty"`
+}
+
+func newBlobBackend(cfg *Config, _ *Store) (BlobBackend, error) {
+	c := StorageBackendConfig{
+		WebDAVURL: cfg.WebDAVBaseURL, WebDAVUser: cfg.WebDAVUser, WebDAVPass: cfg.WebDAVPass, WebDAVPrefix: cfg.WebDAVPrefix,
+		S3Endpoint: cfg.S3Endpoint, S3Bucket: cfg.S3Bucket, S3AccessKey: cfg.S3AccessKey, S3SecretKey: cfg.S3SecretKey,
+		S3Region: cfg.S3Region, S3UseSSL: cfg.S3UseSSL,
+	}
+	return newBlobBackendFor(cfg.StorageBackend, cfg.StorageLocalDir, c)
+}
+
+func newBlobBackendFor(kind, localDir string, cfg StorageBackendConfig) (BlobBackend, error) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "", "local":
-		if err := os.MkdirAll(cfg.StorageLocalDir, 0o755); err != nil {
+		if localDir == "" {
+			return nil, errors.New("local storage needs a directory")
+		}
+		if err := os.MkdirAll(localDir, 0o755); err != nil {
 			return nil, err
 		}
-		return &localBackend{dir: cfg.StorageLocalDir}, nil
+		return &localBackend{dir: localDir}, nil
 	case "webdav":
-		if cfg.WebDAVBaseURL == "" {
-			return nil, errors.New("IREAD_STORAGE=webdav 需要设置 IREAD_WEBDAV_URL")
+		if cfg.WebDAVURL == "" {
+			return nil, errors.New("WebDAV 需要填写 URL")
 		}
-		c := gowebdav.NewClient(cfg.WebDAVBaseURL, cfg.WebDAVUser, cfg.WebDAVPass)
+		c := gowebdav.NewClient(cfg.WebDAVURL, cfg.WebDAVUser, cfg.WebDAVPass)
 		prefix := strings.Trim(cfg.WebDAVPrefix, "/")
 		if prefix != "" {
 			_ = c.MkdirAll(prefix, 0o755)
@@ -45,19 +70,23 @@ func newBlobBackend(cfg *Config, st *Store) (BlobBackend, error) {
 		return &webdavBackend{client: c, prefix: prefix}, nil
 	case "s3":
 		if cfg.S3Endpoint == "" || cfg.S3Bucket == "" {
-			return nil, errors.New("IREAD_STORAGE=s3 需要设置 IREAD_S3_ENDPOINT 与 IREAD_S3_BUCKET")
+			return nil, errors.New("S3 需要填写 endpoint 和 bucket")
+		}
+		region := cfg.S3Region
+		if region == "" {
+			region = "us-east-1"
 		}
 		cl, err := minio.New(cfg.S3Endpoint, &minio.Options{
 			Creds:  credentials.NewStaticV4(cfg.S3AccessKey, cfg.S3SecretKey, ""),
 			Secure: cfg.S3UseSSL,
-			Region: cfg.S3Region,
+			Region: region,
 		})
 		if err != nil {
 			return nil, err
 		}
 		return &s3Backend{client: cl, bucket: cfg.S3Bucket}, nil
 	default:
-		return nil, fmt.Errorf("unknown storage backend %q (local|webdav|s3)", cfg.StorageBackend)
+		return nil, fmt.Errorf("unknown storage backend %q (local|webdav|s3)", kind)
 	}
 }
 
@@ -190,10 +219,18 @@ func (b *webdavBackend) Delete(ctx context.Context, key string) error {
 func (b *webdavBackend) Health(ctx context.Context) error {
 	probe := ".iread-health-" + randomHex(4)
 	b.ensureParents(probe)
-	if err := b.client.Write(b.key(probe), []byte("ok"), 0o644); err != nil {
+	path := b.key(probe)
+	if err := b.client.Write(path, []byte("ok"), 0o644); err != nil {
 		return err
 	}
-	_ = b.client.Remove(b.key(probe))
+	defer func() { _ = b.client.Remove(path) }()
+	data, err := b.client.Read(path)
+	if err != nil {
+		return err
+	}
+	if string(data) != "ok" {
+		return errors.New("WebDAV 健康检查读回内容不一致")
+	}
 	return nil
 }
 
@@ -236,6 +273,21 @@ func (b *s3Backend) Health(ctx context.Context) error {
 	if _, err := b.client.PutObject(ctx, b.bucket, probe, bytes.NewReader([]byte("ok")), 2, minio.PutObjectOptions{}); err != nil {
 		return err
 	}
-	_ = b.client.RemoveObject(ctx, b.bucket, probe, minio.RemoveObjectOptions{})
+	defer func() { _ = b.client.RemoveObject(ctx, b.bucket, probe, minio.RemoveObjectOptions{}) }()
+	obj, err := b.client.GetObject(ctx, b.bucket, probe, minio.GetObjectOptions{})
+	if err != nil {
+		return err
+	}
+	data, readErr := io.ReadAll(obj)
+	closeErr := obj.Close()
+	if readErr != nil {
+		return readErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if string(data) != "ok" {
+		return errors.New("S3 健康检查读回内容不一致")
+	}
 	return nil
 }

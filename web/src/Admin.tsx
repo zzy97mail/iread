@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { UserInfo } from './types';
 import * as api from './lib/api';
@@ -285,31 +285,327 @@ function Audit({ revision }: { revision: number }) {
 }
 
 async function loadStorage() {
-  const [config, stats] = await Promise.all([api.adminStorage(), api.adminStats()]);
-  return { config, stats };
+  const [config, stats, backends, jobs, backupList] = await Promise.all([
+    api.adminStorage(), api.adminStats(), api.adminStorageBackends(), api.adminStorageJobs(), api.adminBackups(),
+  ]);
+  return { config, stats, backends: backends.backends, activeId: backends.activeId, jobs: jobs.jobs, backups: backupList.backups, busy: jobs.busy, restoring: backupList.restoring };
+}
+
+type BackendForm = {
+  id?: string; kind: 'local' | 'webdav' | 's3'; name: string;
+  webdavUrl: string; webdavUser: string; webdavPass: string; webdavPrefix: string;
+  s3Endpoint: string; s3Bucket: string; s3AccessKey: string; s3SecretKey: string; s3Region: string; s3UseSSL: boolean;
+};
+const emptyBackendForm = (): BackendForm => ({
+  kind: 'webdav', name: '', webdavUrl: '', webdavUser: '', webdavPass: '', webdavPrefix: 'iread',
+  s3Endpoint: '', s3Bucket: '', s3AccessKey: '', s3SecretKey: '', s3Region: 'us-east-1', s3UseSSL: true,
+});
+
+function backendSummary(backend: api.StorageBackend): string {
+  if (backend.kind === 'local') return '服务器本地磁盘';
+  if (backend.kind === 'webdav') return `${backend.config.webdavUrl || '未设置 URL'} · ${backend.config.webdavPrefix || '无前缀'}`;
+  return `${backend.config.s3Endpoint || '未设置 endpoint'} · ${backend.config.s3Bucket || '未设置 bucket'}`;
 }
 
 function Storage({ revision }: { revision: number }) {
-  const { data, error } = useResource(loadStorage, revision);
-  const [testing, setTesting] = useState(false);
+  const [data, setData] = useState<Awaited<ReturnType<typeof loadStorage>> | null>(null);
+  const [error, setError] = useState('');
+  const [testing, setTesting] = useState('');
   const [result, setResult] = useState('');
-  async function test() {
-    setTesting(true);
+  const [form, setForm] = useState<BackendForm | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const [checking, setChecking] = useState(false);
+  const [integrity, setIntegrity] = useState<api.StorageIntegrityReport | null>(null);
+
+  const reload = useCallback(async (quiet = false) => {
+    try {
+      const next = await loadStorage();
+      setData(next);
+      setError('');
+    } catch (err) {
+      if (!quiet) setError(message(err));
+    }
+  }, []);
+
+  useEffect(() => { void reload(); }, [revision, reload]);
+  useEffect(() => {
+    if (!data?.jobs.some(job => job.state === 'running')) return;
+    const timer = window.setInterval(() => { void reload(true); }, 1500);
+    return () => window.clearInterval(timer);
+  }, [data?.jobs, reload]);
+
+  async function testActive() {
+    setTesting('active');
     setResult('');
     try {
       const res = await api.adminStorageTest();
       setResult(res.ok ? '存储检查通过' : res.error || '存储检查失败');
     } catch (err) { setResult(message(err)); }
-    finally { setTesting(false); }
+    finally { setTesting(''); }
   }
-  if (!data) return <Loading error={error} />;
-  const { config, stats } = data;
+
+  async function testBackend(id: string) {
+    setTesting(id);
+    setResult('');
+    try {
+      const res = await api.adminTestStorageBackend(id);
+      setResult(res.ok ? '存储检查通过' : res.error || '存储检查失败');
+    } catch (err) { setResult(message(err)); }
+    finally { setTesting(''); }
+  }
+
+  function editBackend(backend: api.StorageBackend) {
+    setFormError('');
+    setForm({
+      id: backend.id, kind: backend.kind, name: backend.name,
+      webdavUrl: String(backend.config.webdavUrl || ''), webdavUser: String(backend.config.webdavUser || ''),
+      webdavPass: '', webdavPrefix: String(backend.config.webdavPrefix || ''),
+      s3Endpoint: String(backend.config.s3Endpoint || ''), s3Bucket: String(backend.config.s3Bucket || ''),
+      s3AccessKey: String(backend.config.s3AccessKey || ''), s3SecretKey: '', s3Region: String(backend.config.s3Region || 'us-east-1'),
+      s3UseSSL: backend.config.s3UseSSL !== false,
+    });
+  }
+
+  async function saveBackend() {
+    if (!form || formBusy) return;
+    if (!form.name.trim()) { setFormError('请填写后端名称'); return; }
+    setFormBusy(true);
+    setFormError('');
+    try {
+      const config: Record<string, unknown> = {};
+      if (form.kind === 'webdav') {
+        config.webdavUrl = form.webdavUrl.trim();
+        config.webdavUser = form.webdavUser.trim();
+        config.webdavPrefix = form.webdavPrefix.trim();
+        if (form.webdavPass) config.webdavPass = form.webdavPass;
+      } else if (form.kind === 's3') {
+        config.s3Endpoint = form.s3Endpoint.trim();
+        config.s3Bucket = form.s3Bucket.trim();
+        config.s3AccessKey = form.s3AccessKey.trim();
+        config.s3Region = form.s3Region.trim() || 'us-east-1';
+        config.s3UseSSL = form.s3UseSSL;
+        if (form.s3SecretKey) config.s3SecretKey = form.s3SecretKey;
+      }
+      const payload = { kind: form.kind, name: form.name.trim(), config };
+      if (form.id) await api.adminUpdateStorageBackend(form.id, payload);
+      else await api.adminCreateStorageBackend(payload);
+      setForm(null);
+      setResult('存储后端已保存');
+      await reload();
+    } catch (err) { setFormError(message(err)); }
+    finally { setFormBusy(false); }
+  }
+
+  async function removeBackend(backend: api.StorageBackend) {
+    if (!await confirmDialog({
+      title: '删除存储后端',
+      message: `删除「${backend.name}」的配置？不会删除任何文件；但已有文件使用该后端时服务器会拒绝。`,
+      confirmText: '删除', danger: true,
+    })) return;
+    try { await api.adminDeleteStorageBackend(backend.id); setResult('存储后端已删除'); await reload(); }
+    catch (err) { setResult(message(err)); }
+  }
+
+  async function migrate(backend: api.StorageBackend) {
+    if (!await confirmDialog({
+      title: '迁移存储后端',
+      message: `把全部书籍和字体文件迁移到「${backend.name}」？\n\n迁移期间可以阅读、下载，但不能上传或删除文件；完成后才切换当前后端，旧后端数据保留。`,
+      confirmText: '开始迁移', danger: true,
+    })) return;
+    try {
+      const res = await api.adminStartStorageJob('migrate_backend', backend.id);
+      setResult(`已开始迁移任务 ${res.job.id}`);
+      await reload();
+    } catch (err) { setResult(message(err)); }
+  }
+
+  async function jobAction(id: string, action: 'pause' | 'resume' | 'cancel') {
+    try { await api.adminStorageJobAction(id, action); await reload(); }
+    catch (err) { setResult(message(err)); }
+  }
+
+  async function checkIntegrity() {
+    setChecking(true);
+    setResult('');
+    try { setIntegrity(await api.adminStorageIntegrity()); }
+    catch (err) { setResult(message(err)); }
+    finally { setChecking(false); }
+  }
+
+  async function clearServerCache() {
+    if (!await confirmDialog({ title: '清理服务器缓存', message: '删除所有远端书籍/字体下载缓存？不会删除存储后端中的数据；后续下载会重新缓存。', confirmText: '清理缓存' })) return;
+    try {
+      const res = await api.adminClearStorageCache();
+      setResult(`已清理 ${formatBytes(res.clearedBytes)} 服务器缓存`);
+      await reload();
+    } catch (err) { setResult(message(err)); }
+  }
+
+  async function startBackup() {
+    if (!await confirmDialog({
+      title: '创建在线备份',
+      message: '把账号库、全部用户文件和所有存储后端中的书籍/字体正文打包到服务器备份目录。\n\n备份期间服务可阅读、下载，但上传、删除和同步写入会暂停。',
+      confirmText: '开始备份',
+    })) return;
+    setBackupBusy(true);
+    setResult('');
+    try {
+      const res = await api.adminStartBackup();
+      setResult(`已开始在线备份 ${res.job.id}`);
+      await reload();
+    } catch (err) { setResult(message(err)); }
+    finally { setBackupBusy(false); }
+  }
+
+  async function uploadBackup(file: File) {
+    setBackupBusy(true);
+    setResult('正在上传备份…');
+    try {
+      const res = await api.adminUploadBackup(file);
+      setResult(`备份已上传：${res.filename}`);
+      await reload();
+    } catch (err) { setResult(message(err)); }
+    finally { setBackupBusy(false); }
+  }
+
+  async function downloadBackup(filename: string) {
+    try {
+      const blob = await api.adminDownloadBackup(filename);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) { setResult(message(err)); }
+  }
+
+  async function deleteBackup(filename: string) {
+    if (!await confirmDialog({ title: '删除备份', message: `删除服务器备份 ${filename}？`, confirmText: '删除', danger: true })) return;
+    try { await api.adminDeleteBackup(filename); setResult('备份已删除'); await reload(); }
+    catch (err) { setResult(message(err)); }
+  }
+
+  async function restoreBackup(filename: string) {
+    if (!await confirmDialog({
+      title: '从在线备份恢复',
+      message: `将用 ${filename} 恢复整个实例。恢复期间所有用户操作会暂停，账号库和用户目录会被替换；当前存储后端配置保留，恢复前的账号库会另存一份，旧用户目录不会立即删除。\n\n恢复完成后需要重新登录，其他设备会触发全量重新同步。`,
+      confirmText: '开始恢复', danger: true,
+    })) return;
+    setBackupBusy(true);
+    setResult('正在恢复，请保持页面打开…');
+    try {
+      const res = await api.adminRestoreBackup(filename);
+      setResult(`恢复完成：${res.users} 个账号、${res.blobs} 个文件`);
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (err) { setResult(message(err)); setBackupBusy(false); }
+  }
+
+  if (!data && !error) return <Loading />;
+  if (error) return <Loading error={error} />;
+  if (!data) return null;
+  const { config, stats, backends, jobs, activeId, backups, busy, restoring } = data;
+  const jobRunning = jobs.some(job => job.state === 'running' || job.state === 'paused');
   return <>
-    <div className="admin-line"><h2>存储后端</h2><button onClick={test} disabled={testing}>{testing ? '检查中…' : '检查存储'}</button></div>
+    <div className="admin-line"><h2>存储后端</h2><div className="admin-actions">
+      <button onClick={testActive} disabled={!!testing}>{testing === 'active' ? '检查中…' : '检查当前后端'}</button>
+      <button className="primary" onClick={() => { setFormError(''); setForm(emptyBackendForm()); }}>新增后端</button>
+    </div></div>
     {result && <p role="status">{result}</p>}
+    {form && <section className="admin-storage-form" aria-label="存储后端配置">
+      <h2>{form.id ? '编辑存储后端' : '新增存储后端'}</h2>
+      <fieldset disabled={formBusy}>
+        <label>类型<CustomSelect label="存储类型" value={form.kind} options={[
+          { value: 'local', label: '本地磁盘' }, { value: 'webdav', label: 'WebDAV' }, { value: 's3', label: 'S3 兼容' },
+        ]} onChange={value => setForm({ ...form, kind: value as BackendForm['kind'] })} /></label>
+        <label>名称<input aria-label="后端名称" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="例如：MinIO 备份" /></label>
+        {form.kind === 'webdav' && <>
+          <label>WebDAV URL<input aria-label="WebDAV URL" value={form.webdavUrl} onChange={event => setForm({ ...form, webdavUrl: event.target.value })} placeholder="https://example/dav/" /></label>
+          <label>WebDAV 路径前缀<input aria-label="WebDAV 路径前缀" value={form.webdavPrefix} onChange={event => setForm({ ...form, webdavPrefix: event.target.value })} placeholder="iread" /></label>
+          <label>用户名<input aria-label="WebDAV 用户名" value={form.webdavUser} onChange={event => setForm({ ...form, webdavUser: event.target.value })} /></label>
+          <label>密码{form.id ? '（留空保持原密码）' : ''}<input aria-label="WebDAV 密码" type="password" autoComplete="new-password" value={form.webdavPass} onChange={event => setForm({ ...form, webdavPass: event.target.value })} /></label>
+        </>}
+        {form.kind === 's3' && <>
+          <label>S3 Endpoint<input aria-label="S3 Endpoint" value={form.s3Endpoint} onChange={event => setForm({ ...form, s3Endpoint: event.target.value })} placeholder="https://s3.example.com" /></label>
+          <label>Bucket<input aria-label="S3 Bucket" value={form.s3Bucket} onChange={event => setForm({ ...form, s3Bucket: event.target.value })} /></label>
+          <label>Region<input aria-label="S3 Region" value={form.s3Region} onChange={event => setForm({ ...form, s3Region: event.target.value })} /></label>
+          <label>Access Key<input aria-label="S3 Access Key" value={form.s3AccessKey} onChange={event => setForm({ ...form, s3AccessKey: event.target.value })} /></label>
+          <label>Secret Key{form.id ? '（留空保持原密钥）' : ''}<input aria-label="S3 Secret Key" type="password" autoComplete="new-password" value={form.s3SecretKey} onChange={event => setForm({ ...form, s3SecretKey: event.target.value })} /></label>
+          <label className="admin-check"><input type="checkbox" checked={form.s3UseSSL} onChange={event => setForm({ ...form, s3UseSSL: event.target.checked })} /> 使用 HTTPS</label>
+        </>}
+        {formError && <p className="error-text" role="alert">{formError}</p>}
+        <div className="admin-actions">
+          <button type="button" className="primary" onClick={() => void saveBackend()} disabled={formBusy}>{formBusy ? '保存中…' : '保存并检查'}</button>
+          <button type="button" onClick={() => setForm(null)} disabled={formBusy}>取消</button>
+        </div>
+      </fieldset>
+    </section>}
+    <ul className="admin-list admin-storage-list">
+      {backends.map(backend => <li key={backend.id}>
+        <div className="admin-line"><strong>{backend.name}</strong><span>{backend.id === activeId ? '当前使用' : ''}</span></div>
+        <small>{backend.kind.toUpperCase()} · {backendSummary(backend)}</small>
+        <div className="admin-actions">
+          <button onClick={() => void testBackend(backend.id)} disabled={!!testing}>{testing === backend.id ? '检查中…' : '检查'}</button>
+          <button onClick={() => editBackend(backend)}>编辑</button>
+          {backend.id !== activeId && <button onClick={() => void migrate(backend)} disabled={jobRunning}>迁移到此</button>}
+          {backend.id !== activeId && <button className="admin-danger" onClick={() => void removeBackend(backend)} disabled={jobRunning}>删除</button>}
+        </div>
+      </li>)}
+    </ul>
+    <section className="admin-storage-jobs">
+      <div className="admin-line"><h2>存储任务</h2></div>
+      {jobs.length === 0 ? <p className="muted">暂无任务。</p> : <ul className="admin-list">
+        {jobs.slice(0, 5).map(job => <li key={job.id}>
+          <div className="admin-line"><strong>{job.kind === 'migrate_backend' ? '迁移存储后端' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind}</strong><span>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state === 'done' ? '已完成' : job.state === 'failed' ? '失败' : '已取消'}</span></div>
+          <small>{job.done} / {job.total} 个文件 · {formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</small>
+          {job.error && <p className="error-text">{job.error}</p>}
+          <progress max={Math.max(1, job.total)} value={job.done} />
+          <div className="admin-actions">
+            {job.state === 'running' && <button onClick={() => void jobAction(job.id, 'pause')}>暂停</button>}
+            {(job.state === 'paused' || job.state === 'failed') && <button onClick={() => void jobAction(job.id, 'resume')}>继续</button>}
+            {(job.state === 'running' || job.state === 'paused') && <button className="admin-danger" onClick={() => void jobAction(job.id, 'cancel')}>取消</button>}
+          </div>
+        </li>)}
+      </ul>}
+    </section>
+    <section className="admin-storage-backups">
+      <div className="admin-line"><h2>完整性检查</h2><button onClick={() => void checkIntegrity()} disabled={checking}>{checking ? '检查中…' : '检查完整性'}</button></div>
+      {integrity && <div className="admin-integrity-result">
+        <p>已检查 {integrity.checked} 个文件：正常 {integrity.ok}，缺失 {integrity.missing}，内容不符 {integrity.mismatch}。</p>
+        {(integrity.orphanCache > 0 || integrity.orphanLocal > 0) && <p className="muted">孤立缓存 {integrity.orphanCache} 个（{formatBytes(integrity.orphanCacheBytes)}）· 旧本地残留 {integrity.orphanLocal} 个（{formatBytes(integrity.orphanLocalBytes)}）。检查只报告，不会自动删除。</p>}
+        {integrity.missingItems.length > 0 && <details><summary>缺失明细</summary><ul>{integrity.missingItems.map(item => <li key={item.id}>{item.id} · {item.sha256} · {item.error}</li>)}</ul></details>}
+        {integrity.mismatchItems.length > 0 && <details><summary>内容不符明细</summary><ul>{integrity.mismatchItems.map(item => <li key={item.id}>{item.id} · {item.error}</li>)}</ul></details>}
+      </div>}
+      <div className="admin-line"><h2>在线备份</h2><div className="admin-actions">
+        <button onClick={() => uploadRef.current?.click()} disabled={backupBusy || busy || restoring || jobRunning}>上传备份</button>
+        <button className="primary" onClick={() => void startBackup()} disabled={backupBusy || busy || restoring || jobRunning}>{backupBusy ? '备份中…' : '创建在线备份'}</button>
+        <input ref={uploadRef} type="file" accept=".tar.gz,application/gzip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadBackup(file); }} />
+      </div></div>
+      <p className="muted">备份包含账号库、全部用户数据和所有后端的书籍/字体正文；备份期间为只读模式。恢复会占用维护窗口。</p>
+      {backups.length === 0 ? <p className="muted">还没有备份。</p> : <ul className="admin-list">
+        {backups.map(backup => <li key={backup.filename}>
+          <div className="admin-line"><strong>{backup.filename}</strong><span>{formatBytes(backup.size)}</span></div>
+          <small>{formatDate(backup.createdAt)}</small>
+          <div className="admin-actions">
+            <button onClick={() => void downloadBackup(backup.filename)}>下载</button>
+            <button onClick={() => void restoreBackup(backup.filename)} disabled={backupBusy || busy || restoring || jobRunning}>恢复</button>
+            <button className="admin-danger" onClick={() => void deleteBackup(backup.filename)} disabled={backupBusy || busy || restoring || jobRunning}>删除</button>
+          </div>
+        </li>)}
+      </ul>}
+    </section>
     <ul className="admin-list">
       <li className="admin-line"><strong>当前后端</strong>{String(config.backend)} · {String(config.blobMode)}</li>
       <li className="admin-line"><strong>文件占用</strong>{formatBytes(stats.storageUsed)} · {stats.blobs} 个文件</li>
+      <li className="admin-line"><strong>配额逻辑占用</strong>{formatBytes(Number(config.logicalUsed ?? 0))} / {formatBytes(Number(config.quotaTotal ?? 0))}</li>
+      <li className="admin-line"><strong>本地用户文件</strong>{formatBytes(Number(config.userFilesBytes ?? 0))}</li>
+      <li className="admin-line"><strong>服务器备份占用</strong>{formatBytes(Number(config.backupBytes ?? 0))}</li>
+      <li className="admin-line"><strong>远端下载缓存</strong><span>{formatBytes(Number(config.cacheBytes ?? 0))} / {Number(config.cacheLimitBytes ?? 0) > 0 ? formatBytes(Number(config.cacheLimitBytes)) : '已禁用'} <button onClick={() => void clearServerCache()}>清理缓存</button></span></li>
       <li className="admin-line"><strong>近 14 天上传</strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</li>
       <li className="admin-line"><strong>同步数据</strong>{stats.items} 条 · 含 {stats.annotations} 条标注</li>
     </ul>

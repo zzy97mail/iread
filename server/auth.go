@@ -481,6 +481,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusUnauthorized, "bad_credentials", "密码不正确")
 			return
 		}
+		if s.storageWritesBlocked() {
+			writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能注销账号")
+			return
+		}
 		if u.IsAdmin {
 			var admins int
 			if err := s.store.db.QueryRow(`SELECT COUNT(*) FROM users WHERE is_admin=1 AND disabled=0`).Scan(&admins); err != nil {
@@ -492,12 +496,19 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		rows, err := s.store.data.Query(`SELECT sha256, kind FROM blobs WHERE user_id=?`, u.ID)
+		userLock := s.userContentLock(u.ID)
+		userLock.Lock()
+		defer userLock.Unlock()
+		rows, err := s.store.data.Query(`SELECT sha256, kind, backend_id FROM blobs WHERE user_id=?`, u.ID)
 		if err == nil {
 			for rows.Next() {
-				var sha, kind string
-				if rows.Scan(&sha, &kind) == nil {
-					_ = s.blobs.Delete(r.Context(), s.storageBlobKey(u.ID, kind, sha))
+				var sha, kind, backendID string
+				if rows.Scan(&sha, &kind, &backendID) == nil {
+					if key, keyErr := s.storageBlobKeyFor(backendID, u.ID, kind, sha); keyErr == nil {
+						if be, beErr := s.blobBackendFor(backendID); beErr == nil {
+							_ = be.Delete(r.Context(), key)
+						}
+					}
 				}
 			}
 			rows.Close()

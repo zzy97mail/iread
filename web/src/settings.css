@@ -169,3 +169,5 @@
 .storage-page .storage-folders span { display: grid; gap: 2px; }
 .storage-page .storage-folders small { color: var(--muted, #777); font-size: 11px; }
 .storage-page .storage-folders strong { flex: 0 0 auto; font-size: 12px; font-weight: 500; color: var(--muted, #777); }
+
+.storage-page .setting-item button { min-height: 36px; }

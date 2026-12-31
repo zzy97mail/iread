@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestAdminStorageRootMigration(t *testing.T) {
@@ -38,8 +39,31 @@ func TestAdminStorageRootMigration(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPatch, "/api/admin/storage", bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.handleAdminStorageChange(w, r)
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusAccepted {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Job StorageJob `json:"job"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		job, err := store.storageJob(response.Job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job != nil && job.State == "done" {
+			break
+		}
+		if job != nil && job.State == "failed" {
+			t.Fatalf("move root failed: %s", job.Error)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("move root did not finish: %#v", job)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if srv.files.Root() != root2 {
 		t.Fatalf("root=%q, want %q", srv.files.Root(), root2)

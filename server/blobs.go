@@ -20,6 +20,7 @@ type BlobMeta struct {
 	Sha256    string `json:"sha256"`
 	Size      int64  `json:"size"`
 	CreatedAt int64  `json:"createdAt"`
+	BackendID string `json:"backendId,omitempty"`
 }
 
 var bookExts = map[string]bool{".epub": true, ".pdf": true, ".txt": true, ".mobi": true, ".azw3": true, ".fb2": true, ".cbz": true, ".fbz": true}
@@ -79,7 +80,7 @@ func (s *Server) handleBlobs(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	switch r.Method {
 	case http.MethodGet:
-		rows, err := s.store.data.Query(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE user_id=? ORDER BY created_at DESC`, u.ID)
+		rows, err := s.store.data.Query(`SELECT id,name,kind,sha256,size,created_at,backend_id FROM blobs WHERE user_id=? ORDER BY created_at DESC`, u.ID)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "查询失败")
 			return
@@ -88,7 +89,7 @@ func (s *Server) handleBlobs(w http.ResponseWriter, r *http.Request) {
 		list := []BlobMeta{}
 		for rows.Next() {
 			var b BlobMeta
-			if err := rows.Scan(&b.ID, &b.Name, &b.Kind, &b.Sha256, &b.Size, &b.CreatedAt); err != nil {
+			if err := rows.Scan(&b.ID, &b.Name, &b.Kind, &b.Sha256, &b.Size, &b.CreatedAt, &b.BackendID); err != nil {
 				continue
 			}
 			list = append(list, b)
@@ -103,6 +104,10 @@ func (s *Server) handleBlobs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	if s.storageWritesBlocked() {
+		writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能上传文件")
+		return
+	}
 	s.storageMu.RLock()
 	defer s.storageMu.RUnlock()
 	q := r.URL.Query()
@@ -161,7 +166,12 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	blobID := "b_" + randomHex(12)
-	key := s.storageBlobKey(u.ID, kind, sum)
+	backendID := s.activeBackendID
+	key, err := s.storageBlobKeyFor(backendID, u.ID, kind, sum)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "storage_error", "无法解析存储后端")
+		return
+	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		writeErr(w, http.StatusInternalServerError, "io_error", "写入失败")
 		return
@@ -172,8 +182,8 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	if _, err := s.store.data.Exec(`INSERT INTO blobs(id,user_id,sha256,size,name,kind,created_at) VALUES(?,?,?,?,?,?,?)`,
-		blobID, u.ID, sum, n, name, kind, now); err != nil {
+	if _, err := s.store.data.Exec(`INSERT INTO blobs(id,user_id,sha256,size,name,kind,created_at,backend_id) VALUES(?,?,?,?,?,?,?,?)`,
+		blobID, u.ID, sum, n, name, kind, now, backendID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db_error", "保存失败")
 		return
 	}
@@ -192,8 +202,8 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) blobMeta(id string) BlobMeta {
 	var b BlobMeta
-	_ = s.store.data.QueryRow(`SELECT id,name,kind,sha256,size,created_at FROM blobs WHERE id=?`, id).
-		Scan(&b.ID, &b.Name, &b.Kind, &b.Sha256, &b.Size, &b.CreatedAt)
+	_ = s.store.data.QueryRow(`SELECT id,name,kind,sha256,size,created_at,backend_id FROM blobs WHERE id=?`, id).
+		Scan(&b.ID, &b.Name, &b.Kind, &b.Sha256, &b.Size, &b.CreatedAt, &b.BackendID)
 	return b
 }
 
@@ -210,20 +220,34 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	var owner int64
 	var name, kind string
 	meta.ID = id
-	err := s.store.data.QueryRow(`SELECT user_id,sha256,size,name,kind,created_at FROM blobs WHERE id=?`, id).
-		Scan(&owner, &meta.Sha256, &meta.Size, &name, &kind, &meta.CreatedAt)
+	err := s.store.data.QueryRow(`SELECT user_id,sha256,size,name,kind,created_at,backend_id FROM blobs WHERE id=?`, id).
+		Scan(&owner, &meta.Sha256, &meta.Size, &name, &kind, &meta.CreatedAt, &meta.BackendID)
 	if err != nil || owner != u.ID {
 		writeErr(w, http.StatusNotFound, "not_found", "文件不存在")
 		return
 	}
 	meta.Name, meta.Kind = name, kind
-	key := s.storageBlobKey(u.ID, kind, meta.Sha256)
+	key, keyErr := s.storageBlobKeyFor(meta.BackendID, u.ID, kind, meta.Sha256)
+	if keyErr != nil {
+		writeErr(w, http.StatusInternalServerError, "storage_error", "无法解析存储后端")
+		return
+	}
+	blobBackend, backendErr := s.blobBackendFor(meta.BackendID)
+	if backendErr != nil {
+		writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
+		return
+	}
 	if r.Method == http.MethodDelete {
-		if err := s.blobs.Delete(r.Context(), key); err != nil {
-			s.store.audit(&u.ID, u.Username, "blob_delete_failed", err.Error())
+		if s.storageWritesBlocked() {
+			writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能删除文件")
+			return
 		}
 		contentLock := s.userContentLock(u.ID)
 		contentLock.Lock()
+		if err := blobBackend.Delete(r.Context(), key); err != nil {
+			s.store.audit(&u.ID, u.Username, "blob_delete_failed", err.Error())
+		}
+		s.removeCachedBlob(meta.BackendID, u.ID, kind, meta.Sha256)
 		_, _ = s.store.data.Exec(`DELETE FROM blobs WHERE id=?`, id)
 		persistErr := s.persistUser(u.ID)
 		contentLock.Unlock()
@@ -239,41 +263,84 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
-	rc, err := s.blobs.Open(r.Context(), key)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
-		return
-	}
-	defer rc.Close()
-	// Buffer to a temp file so http.ServeContent can handle Range requests for any backend.
-	tmp, err := os.CreateTemp(filepath.Join(s.files.UserDir(u.ID), "cache"), "serve-*")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "io_error", "读取失败")
-		return
-	}
-	defer func() { tmp.Close(); os.Remove(tmp.Name()) }()
-	if _, err := io.Copy(tmp, rc); err != nil {
-		writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
-		return
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		writeErr(w, http.StatusInternalServerError, "io_error", "读取失败")
-		return
-	}
 	w.Header().Set("Content-Type", contentTypeFor(kind, name))
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, name, time.UnixMilli(meta.CreatedAt), tmp)
+	if local, ok := blobBackend.(*localBackend); ok {
+		f, err := os.Open(filepath.Join(local.dir, filepath.FromSlash(key)))
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
+			return
+		}
+		defer f.Close()
+		http.ServeContent(w, r, name, time.UnixMilli(meta.CreatedAt), f)
+		return
+	}
+	cachePath, cleanup, err := s.cachedBlobFile(r.Context(), blobBackend, meta.BackendID, u.ID, kind, name, meta.Sha256, meta.Size, key)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
+		return
+	}
+	defer cleanup()
+	f, err := os.Open(cachePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "io_error", "读取缓存失败")
+		return
+	}
+	defer f.Close()
+	http.ServeContent(w, r, name, time.UnixMilli(meta.CreatedAt), f)
 }
 
 func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		row, err := s.store.storageBackendRow(s.activeBackendID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "db_error", "读取存储配置失败")
+			return
+		}
+		cfg := StorageBackendConfig{}
+		if row != nil {
+			cfg, err = decryptStorageConfig(s.configKey, row.ConfigEnc)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "config_error", "读取存储配置失败")
+				return
+			}
+		}
+		kind := s.cfg.StorageBackend
+		if row != nil {
+			kind = row.Kind
+		}
+		cacheBytes, cacheFiles := s.cacheSize()
+		var quotaTotal, logicalUsed, userFilesBytes, backupBytes int64
+		_ = s.store.db.QueryRow(`SELECT COALESCE(SUM(quota_bytes),0) FROM users`).Scan(&quotaTotal)
+		_ = s.store.data.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blobs`).Scan(&logicalUsed)
+		userRows, userErr := s.store.db.Query(`SELECT id FROM users`)
+		if userErr == nil {
+			ids := []int64{}
+			for userRows.Next() {
+				var id int64
+				if userRows.Scan(&id) == nil {
+					ids = append(ids, id)
+				}
+			}
+			userRows.Close()
+			for _, id := range ids {
+				userFilesBytes += s.files.Size(id)
+			}
+		}
+		if backups, err := s.backupFiles(); err == nil {
+			for _, backup := range backups {
+				backupBytes += backup.Size
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"backend": s.cfg.StorageBackend, "blobMode": s.cfg.DirectMode,
+			"backend": kind, "activeId": s.activeBackendID, "blobMode": s.cfg.DirectMode,
 			"presign": s.cfg.PresignEnabled, "localDir": s.cfg.StorageLocalDir,
-			"usersRoot": s.files.Root(),
-			"webdav":    map[string]any{"url": s.cfg.WebDAVBaseURL, "prefix": s.cfg.WebDAVPrefix, "user": s.cfg.WebDAVUser},
-			"s3":        map[string]any{"endpoint": s.cfg.S3Endpoint, "bucket": s.cfg.S3Bucket, "region": s.cfg.S3Region, "useSSL": s.cfg.S3UseSSL},
+			"usersRoot":  s.files.Root(),
+			"cacheBytes": cacheBytes, "cacheFiles": cacheFiles, "cacheLimitBytes": s.cfg.BlobCacheBytes,
+			"quotaTotal": quotaTotal, "logicalUsed": logicalUsed, "userFilesBytes": userFilesBytes, "backupBytes": backupBytes,
+			"webdav": map[string]any{"url": cfg.WebDAVURL, "prefix": cfg.WebDAVPrefix, "user": cfg.WebDAVUser},
+			"s3":     map[string]any{"endpoint": cfg.S3Endpoint, "bucket": cfg.S3Bucket, "region": cfg.S3Region, "useSSL": cfg.S3UseSSL},
 		})
 		return
 	}

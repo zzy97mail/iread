@@ -228,18 +228,27 @@ func (s *Server) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		s.store.audit(&admin.ID, admin.Username, "admin_update_user", username)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	case action == "" && r.Method == http.MethodDelete:
+		if s.storageWritesBlocked() {
+			writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能删除用户")
+			return
+		}
 		if id == admin.ID {
 			writeErr(w, http.StatusBadRequest, "self_delete", "不能删除自己")
 			return
 		}
 		// delete blobs from backend for this user
-		rows, err := s.store.data.Query(`SELECT sha256,kind FROM blobs WHERE user_id=?`, id)
+		userLock := s.userContentLock(id)
+		userLock.Lock()
+		rows, err := s.store.data.Query(`SELECT sha256,kind,backend_id FROM blobs WHERE user_id=?`, id)
 		if err == nil {
 			for rows.Next() {
-				var sha, kind string
-				if rows.Scan(&sha, &kind) == nil {
-					key := s.storageBlobKey(id, kind, sha)
-					_ = s.blobs.Delete(r.Context(), key)
+				var sha, kind, backendID string
+				if rows.Scan(&sha, &kind, &backendID) == nil {
+					if key, keyErr := s.storageBlobKeyFor(backendID, id, kind, sha); keyErr == nil {
+						if be, beErr := s.blobBackendFor(backendID); beErr == nil {
+							_ = be.Delete(r.Context(), key)
+						}
+					}
 				}
 			}
 			rows.Close()
@@ -247,6 +256,7 @@ func (s *Server) handleAdminUserByID(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.store.db.Exec(`DELETE FROM users WHERE id=?`, id)
 		_ = s.store.deleteUserContent(id)
 		_ = s.files.RemoveUser(id)
+		userLock.Unlock()
 		s.store.audit(&admin.ID, admin.Username, "admin_delete_user", username)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
