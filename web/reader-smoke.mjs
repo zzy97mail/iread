@@ -52,6 +52,7 @@ try {
   await page.getByRole('button', { name: `阅读《${title}》`, exact: true }).click();
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-loading').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('.reader-layer.is-opening'));
   await page.waitForTimeout(80);
 
   // While reading there is only content, page header and page footer.
@@ -88,7 +89,8 @@ try {
   const menuBox = await menu.boundingBox();
   const ttsBox = await tts.boundingBox();
   assert.ok(menuBox && ttsBox);
-  assert.ok(Math.abs(menuBox.height - 844 * 0.45) <= 2, 'bottom menu is 45% of the page height');
+  const viewportHeight = await page.evaluate(() => window.innerHeight);
+  assert.ok(Math.abs(menuBox.height - viewportHeight * 0.45) <= 2, `bottom menu is 45% of the page height (${menuBox.height} vs ${viewportHeight * 0.45})`);
   assert.ok(ttsBox.y + ttsBox.height <= menuBox.y, 'TTS floats outside and above the menu');
   const ttsRightGap = (menuBox.x + menuBox.width) - (ttsBox.x + ttsBox.width);
   assert.ok(ttsRightGap >= 10 && ttsRightGap <= 24, 'TTS has breathing room from the screen edge');
@@ -149,8 +151,10 @@ try {
   assert.ok(await menu.getByLabel('字号').evaluate(element => element.getBoundingClientRect().height >= 44), 'font slider has a large touch track');
   await menu.getByRole('button', { name: '主题：夜间', exact: true }).click();
   await page.locator('.reader-shell.theme-night').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute('content')), '#181818');
   await chooseCustomOption(page, '本书主题', '暖棕');
   await page.locator('.reader-shell.theme-sepia').waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute('content')), '#f5eee2');
   await setRange(menu.getByLabel('阅读亮度'), 80);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.reader-canvas')).filter.includes('brightness'));
 
@@ -203,6 +207,7 @@ try {
   await revealReader(page);
   await page.getByRole('button', { name: '返回书架', exact: true }).click();
   await openShelf(page);
+  assert.equal(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute('content')), '#121212');
   await page.getByRole('button', { name: `阅读《${title}》`, exact: true }).click();
   await page.locator('.txt-reader').waitFor();
   await page.locator('.reader-shell.theme-sepia').waitFor();

@@ -64,11 +64,13 @@ try {
   await register(b, userB);
   await b.getByRole('button', { name: '我的', exact: true }).click();
   await b.getByRole('button', { name: '数据与备份' }).click();
+  const restored = b.waitForEvent('load', { timeout: 30000 });
   const chooserPromise = b.waitForEvent('filechooser');
   await b.getByRole('button', { name: '恢复备份' }).click();
   await b.locator('dialog.dialog-panel').getByRole('button', { name: '选择备份文件', exact: true }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles({ name: 'backup.iread', mimeType: 'application/zip', buffer: backup });
+  await restored;
   await openShelf(b);
   await b.getByText('备份测试', { exact: true }).first().waitFor();
   await b.getByRole('button', { name: '我的笔记' }).click();

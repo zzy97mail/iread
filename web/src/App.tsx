@@ -33,6 +33,7 @@ import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
 import { applyUpdate, useUpdateState } from './lib/update';
+import { applyAuthStatusBarColor, applyReaderStatusBarColor, applyShellStatusBarColor } from './lib/themeColor';
 
 type Page = 'home' | 'shelf' | 'notes' | 'stats' | 'me' | 'settings' | 'storage' | 'admin';
 const GUEST_FLAG = 'iread.guest';
@@ -138,6 +139,13 @@ export default function App() {
   const [guest, setGuest] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [importItems, setImportItems] = useState<ImportItem[]>([]);
+  useEffect(() => {
+    if (reading || closingBook) return;
+    if (booting || bootError) { applyShellStatusBarColor('paper'); return; }
+    const authScreen = (!user && !guest) || (guest && !user && authOpen) || (!!user && (user.mustChangePassword || changingPassword));
+    if (authScreen) applyAuthStatusBarColor();
+    else applyShellStatusBarColor(settings?.theme ?? 'paper');
+  }, [authOpen, bootError, booting, changingPassword, closingBook, guest, reading, settings?.theme, user]);
   const load = useCallback(async (options: { fast?: boolean } = {}) => {
     if (!options.fast) await backfillBookInfo().catch(() => undefined);
     const [all, prefs, files] = await Promise.all([
@@ -2411,6 +2419,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const searchLocator = useRef<PdfLocator | null>(null);
   const effectiveTheme = bookTheme !== 'inherit' ? bookTheme : settings.theme;
   const effectiveEink = settings.eink || effectiveTheme === 'eink';
+  useEffect(() => { applyReaderStatusBarColor(effectiveTheme, effectiveEink); }, [effectiveTheme, effectiveEink]);
   const appearanceRef = useRef<ReaderSettings>({ ...settings, theme: effectiveTheme, eink: effectiveEink });
   appearanceRef.current = { ...settings, theme: effectiveTheme, eink: effectiveEink };
   const pageRef = useRef<HTMLDivElement>(null);

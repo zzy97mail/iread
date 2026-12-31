@@ -17,10 +17,10 @@ try {
 
   const hasMarks = () => page.waitForFunction(() =>
     document.querySelector('foliate-view')?.renderer?.getContents?.()
-      .some(c => c.doc?.querySelectorAll('#iread-pdf-marks > div').length > 0), { timeout: 60000 });
+      .some(c => c.doc?.querySelectorAll('#iread-pdf-marks > div').length > 0), null, { timeout: 60000 });
   const waitPdf = () => page.waitForFunction(() =>
     document.querySelector('foliate-view')?.renderer?.getContents?.()
-      .some(c => c.doc?.body?.textContent?.includes('River page 1')), { timeout: 60000 });
+      .some(c => c.doc?.body?.textContent?.includes('River page 1')), null, { timeout: 60000 });
 
   await page.goto('/');
   await page.getByRole('button', { name: /立即注册/ }).click();

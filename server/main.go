@@ -20,7 +20,7 @@ import (
 //go:embed webdist
 var embeddedWeb embed.FS
 
-const ireadAppVersion = "0.20.1"
+const ireadAppVersion = "0.20.2"
 
 type Server struct {
 	uploadLocks           [64]sync.Mutex

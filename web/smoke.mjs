@@ -91,6 +91,7 @@ try {
       }
       const error = await first.locator('.reader-loading[role=alert]').textContent({ timeout: 100 }).catch(() => null);
       if (error) throw new Error(error);
+      await first.waitForTimeout(150);
     }
     throw new Error(`EPUB did not show ${text}; page errors: ${errors.join('; ')}`);
   };

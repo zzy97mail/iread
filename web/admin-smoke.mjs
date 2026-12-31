@@ -41,6 +41,8 @@ try {
   await button(page, '修改密码并重新登录').click();
   await button(page, '进入书架').waitFor();
   await login(page, 'admin', replacement);
+  await page.waitForFunction(() => document.querySelector('meta[name="theme-color"]')?.getAttribute('content') === '#f5f5f7');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(245, 245, 247)');
   await button(page, '我的').click();
   await button(page, '存储与缓存').click();
   await page.getByRole('heading', { name: '存储与缓存' }).waitFor();
