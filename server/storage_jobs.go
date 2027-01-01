@@ -376,7 +376,7 @@ func (s *Server) finishMigrationJob(job *StorageJob, target *storageBackendRow) 
 	s.blobPool[target.ID] = be
 	s.cfg.StorageBackend = target.Kind
 	if target.Kind == "local" {
-		s.cfg.StorageLocalDir = s.files.Root()
+		s.cfg.StorageLocalDir = effectiveLocalDir(cfg, s.files.Root())
 	}
 	job.State = "done"
 	job.FinishedAt = time.Now().UnixMilli()

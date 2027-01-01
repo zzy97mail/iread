@@ -78,6 +78,14 @@ try {
   await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(fontPath);
   await page.getByText(`已导入字体 ${fontName}`).waitFor();
   await page.locator('.font-list li').first().waitFor();
+  // The font name itself is rendered in the imported font face.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.font-name-preview');
+    if (!el) return false;
+    const family = getComputedStyle(el).fontFamily;
+    return /iRead-/.test(family) && document.fonts.check(`16px ${family.split(',')[0]}`);
+  });
+  assert.equal(await page.locator('.font-name-preview').first().innerText(), fontName);
   // font binary synced to server
   await page.getByText('↻ 同步', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByText('↻ 同步', { exact: true }).click();

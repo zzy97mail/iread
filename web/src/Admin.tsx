@@ -293,16 +293,17 @@ async function loadStorage() {
 
 type BackendForm = {
   id?: string; kind: 'local' | 'webdav' | 's3'; name: string;
+  localDir: string;
   webdavUrl: string; webdavUser: string; webdavPass: string; webdavPrefix: string;
   s3Endpoint: string; s3Bucket: string; s3AccessKey: string; s3SecretKey: string; s3Region: string; s3UseSSL: boolean;
 };
 const emptyBackendForm = (): BackendForm => ({
-  kind: 'webdav', name: '', webdavUrl: '', webdavUser: '', webdavPass: '', webdavPrefix: 'iread',
+  kind: 'webdav', name: '', localDir: '', webdavUrl: '', webdavUser: '', webdavPass: '', webdavPrefix: 'iread',
   s3Endpoint: '', s3Bucket: '', s3AccessKey: '', s3SecretKey: '', s3Region: 'us-east-1', s3UseSSL: true,
 });
 
 function backendSummary(backend: api.StorageBackend): string {
-  if (backend.kind === 'local') return '服务器本地磁盘';
+  if (backend.kind === 'local') return `服务器本地磁盘 · ${backend.config.localDirEffective || backend.config.localDir || '跟随用户数据目录'}`;
   if (backend.kind === 'webdav') return `${backend.config.webdavUrl || '未设置 URL'} · ${backend.config.webdavPrefix || '无前缀'}`;
   return `${backend.config.s3Endpoint || '未设置 endpoint'} · ${backend.config.s3Bucket || '未设置 bucket'}`;
 }
@@ -361,6 +362,7 @@ function Storage({ revision }: { revision: number }) {
     setFormError('');
     setForm({
       id: backend.id, kind: backend.kind, name: backend.name,
+      localDir: String(backend.config.localDir || ''),
       webdavUrl: String(backend.config.webdavUrl || ''), webdavUser: String(backend.config.webdavUser || ''),
       webdavPass: '', webdavPrefix: String(backend.config.webdavPrefix || ''),
       s3Endpoint: String(backend.config.s3Endpoint || ''), s3Bucket: String(backend.config.s3Bucket || ''),
@@ -376,7 +378,9 @@ function Storage({ revision }: { revision: number }) {
     setFormError('');
     try {
       const config: Record<string, unknown> = {};
-      if (form.kind === 'webdav') {
+      if (form.kind === 'local') {
+        config.localDir = form.localDir.trim();
+      } else if (form.kind === 'webdav') {
         config.webdavUrl = form.webdavUrl.trim();
         config.webdavUser = form.webdavUser.trim();
         config.webdavPrefix = form.webdavPrefix.trim();
@@ -524,6 +528,10 @@ function Storage({ revision }: { revision: number }) {
           { value: 'local', label: '本地磁盘' }, { value: 'webdav', label: 'WebDAV' }, { value: 's3', label: 'S3 兼容' },
         ]} onChange={value => setForm({ ...form, kind: value as BackendForm['kind'] })} /></label>
         <label>名称<input aria-label="后端名称" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="例如：MinIO 备份" /></label>
+        {form.kind === 'local' && <>
+          <label>本地存储目录<input aria-label="本地存储目录" value={form.localDir} onChange={event => setForm({ ...form, localDir: event.target.value })} placeholder={String(data.config.usersRoot || '/path/to/blobs')} /></label>
+          <p className="muted">书籍和字体正文的目录；留空则沿用用户数据根目录（{String(data.config.usersRoot || '当前用户数据目录')}）。已有文件的本地后端不能直接改目录，请新建本地后端后迁移。</p>
+        </>}
         {form.kind === 'webdav' && <>
           <label>WebDAV URL<input aria-label="WebDAV URL" value={form.webdavUrl} onChange={event => setForm({ ...form, webdavUrl: event.target.value })} placeholder="https://example/dav/" /></label>
           <label>WebDAV 路径前缀<input aria-label="WebDAV 路径前缀" value={form.webdavPrefix} onChange={event => setForm({ ...form, webdavPrefix: event.target.value })} placeholder="iread" /></label>

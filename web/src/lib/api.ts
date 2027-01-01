@@ -291,6 +291,7 @@ export interface StorageBackend {
   id: string; kind: 'local' | 'webdav' | 's3'; name: string; active: boolean;
   createdAt: number; updatedAt: number;
   config: {
+    localDir?: string; localDirEffective?: string;
     webdavUrl?: string; webdavUser?: string; webdavPrefix?: string; webdavPassSet?: boolean;
     s3Endpoint?: string; s3Bucket?: string; s3Region?: string; s3UseSSL?: boolean;
     s3AccessKey?: string; s3SecretKeySet?: boolean;

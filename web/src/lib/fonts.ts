@@ -9,9 +9,14 @@ const MAX_FONT_BYTES = 12 * 1024 * 1024;
 
 /** families successfully registered with the document */
 const installed = new Set<string>();
+const installedFaces = new Map<string, FontFace>();
 
 export function isCustomFontFamily(family: string): boolean {
   return family.startsWith('iRead-');
+}
+
+export function isFontReady(family: string): boolean {
+  return installed.has(family);
 }
 
 /** CSS value to put in style.fontFamily for a stored family id. */
@@ -31,6 +36,7 @@ async function install(font: FontEntry): Promise<boolean> {
     await face.load();
     document.fonts.add(face);
     installed.add(font.family);
+    installedFaces.set(font.family, face);
     return true;
   } catch (err) {
     console.warn('字体加载失败', font.name, err);
@@ -74,7 +80,14 @@ export async function importFontFile(file: File): Promise<FontEntry> {
 }
 
 export async function removeFont(id: string) {
+  const row = (await listFonts()).find(font => font.id === id);
   await deleteFont(id);
+  if (row) {
+    const face = installedFaces.get(row.family);
+    if (face) document.fonts.delete(face);
+    installedFaces.delete(row.family);
+    installed.delete(row.family);
+  }
 }
 
 /** Ensure a font is available for rendering (downloads on demand). */

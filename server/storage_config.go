@@ -253,7 +253,7 @@ func (s *Server) initStorageBackends(userRoot string) error {
 	s.blobPool[active.ID] = be
 	s.cfg.StorageBackend = active.Kind
 	if active.Kind == "local" {
-		s.cfg.StorageLocalDir = userRoot
+		s.cfg.StorageLocalDir = effectiveLocalDir(cfg, userRoot)
 	}
 	return nil
 }
@@ -267,6 +267,7 @@ func (s *Server) storageBackendPublic(row storageBackendRow, active bool) (map[s
 		"id": row.ID, "kind": row.Kind, "name": row.Name, "active": active,
 		"createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt,
 		"config": map[string]any{
+			"localDir": cfg.LocalDir, "localDirEffective": effectiveLocalDir(cfg, s.files.Root()),
 			"webdavUrl": cfg.WebDAVURL, "webdavUser": cfg.WebDAVUser, "webdavPrefix": cfg.WebDAVPrefix,
 			"webdavPassSet": cfg.WebDAVPass != "",
 			"s3Endpoint":    cfg.S3Endpoint, "s3Bucket": cfg.S3Bucket, "s3Region": cfg.S3Region, "s3UseSSL": cfg.S3UseSSL,
@@ -303,6 +304,51 @@ func (s *Server) storageBackendBlobCount(id string) int {
 	return n
 }
 
+func normalizeBackendConfig(kind string, cfg StorageBackendConfig) (StorageBackendConfig, error) {
+	if kind == "local" {
+		dir, err := normalizeLocalDir(cfg.LocalDir)
+		if err != nil {
+			return StorageBackendConfig{}, err
+		}
+		// Local backends only keep the directory; remote credentials must not
+		// leak into a local config if an admin switches the kind.
+		return StorageBackendConfig{LocalDir: dir}, nil
+	}
+	cfg.LocalDir = ""
+	return cfg, nil
+}
+
+func (s *Server) validateLocalBackendDir(cfg StorageBackendConfig, excludeID string) error {
+	userRoot := filepath.Clean(s.files.Root())
+	dir := effectiveLocalDir(cfg, userRoot)
+	if cfg.LocalDir != "" {
+		if filepath.Clean(dir) == userRoot {
+			return errors.New("本地存储目录与用户数据根目录相同；请留空以沿用用户数据根目录")
+		}
+		if nestedPath(userRoot, dir) || nestedPath(dir, userRoot) {
+			return errors.New("本地存储目录不能与用户数据根目录互相包含")
+		}
+	}
+	rows, err := s.store.storageBackendRows()
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID == excludeID || row.Kind != "local" {
+			continue
+		}
+		otherCfg, err := decryptStorageConfig(s.configKey, row.ConfigEnc)
+		if err != nil {
+			return err
+		}
+		otherDir := effectiveLocalDir(otherCfg, userRoot)
+		if nestedPath(otherDir, dir) || nestedPath(dir, otherDir) {
+			return fmt.Errorf("本地存储目录与后端 %q 重叠", row.Name)
+		}
+	}
+	return nil
+}
+
 func (s *Server) handleStorageBackends(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.storageBackendRows()
 	if err != nil {
@@ -334,9 +380,18 @@ func (s *Server) handleStorageBackends(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = kind
 		}
+		cfg, err = normalizeBackendConfig(kind, cfg)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 		if kind == "local" {
-			cfg = StorageBackendConfig{}
-		} else if err := s.testStorageBackend(kind, cfg); err != nil {
+			if err := s.validateLocalBackendDir(cfg, ""); err != nil {
+				writeErr(w, http.StatusConflict, "local_dir_conflict", err.Error())
+				return
+			}
+		}
+		if err := s.testStorageBackend(kind, cfg); err != nil {
 			writeErr(w, http.StatusBadGateway, "storage_test_failed", "存储检查失败: "+err.Error())
 			return
 		}
@@ -439,7 +494,7 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 		s.blobPool[row.ID] = be
 		s.cfg.StorageBackend = row.Kind
 		if row.Kind == "local" {
-			s.cfg.StorageLocalDir = s.files.Root()
+			s.cfg.StorageLocalDir = effectiveLocalDir(oldCfg, s.files.Root())
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "activeId": row.ID})
 		return
@@ -465,12 +520,27 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 		if name == "" {
 			name = row.Name
 		}
-		if kind != row.Kind && s.storageBackendBlobCount(row.ID) > 0 {
+		blobCount := s.storageBackendBlobCount(row.ID)
+		if kind != row.Kind && blobCount > 0 {
 			writeErr(w, http.StatusConflict, "in_use", "已有文件使用此存储后端，不能修改类型")
 			return
 		}
+		cfg, err = normalizeBackendConfig(kind, cfg)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 		if kind == "local" {
-			cfg = StorageBackendConfig{}
+			oldLocalDir := effectiveLocalDir(oldCfg, s.files.Root())
+			newLocalDir := effectiveLocalDir(cfg, s.files.Root())
+			if blobCount > 0 && oldLocalDir != newLocalDir {
+				writeErr(w, http.StatusConflict, "in_use", "已有文件使用此存储后端，不能修改本地存储目录；请新建本地后端后迁移")
+				return
+			}
+			if err := s.validateLocalBackendDir(cfg, row.ID); err != nil {
+				writeErr(w, http.StatusConflict, "local_dir_conflict", err.Error())
+				return
+			}
 		} else {
 			if cfg.WebDAVPass == "" {
 				cfg.WebDAVPass = oldCfg.WebDAVPass
@@ -478,10 +548,10 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 			if cfg.S3SecretKey == "" {
 				cfg.S3SecretKey = oldCfg.S3SecretKey
 			}
-			if err := s.testStorageBackend(kind, cfg); err != nil {
-				writeErr(w, http.StatusBadGateway, "storage_test_failed", "存储检查失败: "+err.Error())
-				return
-			}
+		}
+		if err := s.testStorageBackend(kind, cfg); err != nil {
+			writeErr(w, http.StatusBadGateway, "storage_test_failed", "存储检查失败: "+err.Error())
+			return
 		}
 		enc, err := encryptStorageConfig(s.configKey, cfg)
 		if err != nil {
@@ -507,7 +577,7 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 			s.blobPool[row.ID] = be
 			s.cfg.StorageBackend = row.Kind
 			if row.Kind == "local" {
-				s.cfg.StorageLocalDir = s.files.Root()
+				s.cfg.StorageLocalDir = effectiveLocalDir(cfg, s.files.Root())
 			}
 		}
 		item, _ := s.storageBackendPublic(*row, row.ID == s.activeBackendID)

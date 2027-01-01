@@ -1,7 +1,7 @@
 // Run only on a fresh, disposable iRead server: this changes the bootstrap password.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { openShelf, launchBrowser } from './test-browser.mjs';
+import { chooseCustomOption, openShelf, launchBrowser } from './test-browser.mjs';
 
 const appVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
@@ -132,6 +132,12 @@ try {
   await page.getByText('文件占用').waitFor();
   await page.getByRole('heading', { name: '在线备份' }).waitFor();
   await page.getByRole('button', { name: '检查完整性' }).waitFor();
+  await page.getByText(/服务器本地磁盘 ·/).first().waitFor();
+  await button(page, '新增后端').click();
+  const storageForm = page.getByRole('region', { name: '存储后端配置' });
+  await chooseCustomOption(page, '存储类型', '本地磁盘', storageForm);
+  await storageForm.getByLabel('本地存储目录').waitFor();
+  await storageForm.getByRole('button', { name: '取消', exact: true }).click();
   await button(page, '审计日志').click();
   await page.getByRole('listitem').filter({ hasText: 'admin_delete_user' }).filter({ hasText: name }).waitFor();
   assert.deepEqual(errors, []);

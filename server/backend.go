@@ -26,6 +26,7 @@ type BlobBackend interface {
 }
 
 type StorageBackendConfig struct {
+	LocalDir     string `json:"localDir,omitempty"`
 	WebDAVURL    string `json:"webdavUrl,omitempty"`
 	WebDAVUser   string `json:"webdavUser,omitempty"`
 	WebDAVPass   string `json:"webdavPass,omitempty"`
@@ -47,16 +48,40 @@ func newBlobBackend(cfg *Config, _ *Store) (BlobBackend, error) {
 	return newBlobBackendFor(cfg.StorageBackend, cfg.StorageLocalDir, c)
 }
 
+func effectiveLocalDir(cfg StorageBackendConfig, fallback string) string {
+	if strings.TrimSpace(cfg.LocalDir) != "" {
+		return filepath.Clean(cfg.LocalDir)
+	}
+	if strings.TrimSpace(fallback) == "" {
+		return ""
+	}
+	return filepath.Clean(fallback)
+}
+
+// normalizeLocalDir accepts an absolute directory, or empty to keep the
+// legacy usersRoot behavior for local backends.
+func normalizeLocalDir(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(raw) {
+		return "", errors.New("本地存储目录必须是绝对路径")
+	}
+	return filepath.Clean(raw), nil
+}
+
 func newBlobBackendFor(kind, localDir string, cfg StorageBackendConfig) (BlobBackend, error) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "", "local":
-		if localDir == "" {
+		root := effectiveLocalDir(cfg, localDir)
+		if root == "" {
 			return nil, errors.New("local storage needs a directory")
 		}
-		if err := os.MkdirAll(localDir, 0o755); err != nil {
+		if err := os.MkdirAll(root, 0o755); err != nil {
 			return nil, err
 		}
-		return &localBackend{dir: localDir}, nil
+		return &localBackend{dir: root}, nil
 	case "webdav":
 		if cfg.WebDAVURL == "" {
 			return nil, errors.New("WebDAV 需要填写 URL")
@@ -167,7 +192,25 @@ func (b *localBackend) Delete(_ context.Context, key string) error {
 }
 
 func (b *localBackend) Health(_ context.Context) error {
-	return os.MkdirAll(b.dir, 0o755)
+	if err := os.MkdirAll(b.dir, 0o755); err != nil {
+		return err
+	}
+	// A directory can exist but still be read-only. Verify that the service
+	// can actually create and remove a small file before accepting it as a
+	// local storage root.
+	f, err := os.CreateTemp(b.dir, ".iread-health-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Remove(name); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ---------- WebDAV (坚果云 / Nextcloud / 群晖 etc.) ----------

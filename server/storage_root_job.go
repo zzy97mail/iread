@@ -158,14 +158,27 @@ func (s *Server) runMoveRootJob(job *StorageJob) {
 	}
 	s.files.SetRoot(target)
 	activeKind := ""
+	activeLocalDir := ""
 	if row, _ := s.store.storageBackendRow(s.activeBackendID); row != nil {
 		activeKind = row.Kind
+		if row.Kind == "local" {
+			if cfg, err := decryptStorageConfig(s.configKey, row.ConfigEnc); err == nil {
+				activeLocalDir = effectiveLocalDir(cfg, oldRoot)
+			}
+		}
 	}
 	if activeKind == "" {
 		activeKind = s.cfg.StorageBackend
 	}
+	// A local backend with an explicit localDir outside usersRoot keeps its
+	// blob directory when only the metadata root moves. The legacy empty
+	// localDir follows usersRoot and therefore moves with it.
+	moveLocalBlobs := activeKind == "local" || activeKind == ""
+	if activeKind == "local" && activeLocalDir != "" && filepath.Clean(activeLocalDir) != filepath.Clean(oldRoot) {
+		moveLocalBlobs = false
+	}
 	s.blobPoolMu.Lock()
-	if activeKind == "local" || activeKind == "" {
+	if moveLocalBlobs {
 		s.cfg.StorageLocalDir = target
 		s.blobs = &localBackend{dir: target}
 		if s.activeBackendID != "" {
@@ -173,7 +186,7 @@ func (s *Server) runMoveRootJob(job *StorageJob) {
 		} else {
 			s.blobPool = nil
 		}
-	} else {
+	} else if activeKind != "local" {
 		s.blobPool = nil
 	}
 	s.blobPoolMu.Unlock()

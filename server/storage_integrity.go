@@ -61,9 +61,20 @@ func (s *Server) storageIntegrityReport(ctx context.Context) (*integrityReport, 
 		return nil, err
 	}
 	kindByID := map[string]string{}
+	localRootByID := map[string]string{}
+	localRoots := map[string]bool{filepath.Clean(s.files.Root()): true}
 	if brs, err := s.store.storageBackendRows(); err == nil {
 		for _, row := range brs {
 			kindByID[row.ID] = row.Kind
+			if row.Kind == "local" {
+				cfg, cfgErr := decryptStorageConfig(s.configKey, row.ConfigEnc)
+				if cfgErr != nil {
+					continue
+				}
+				root := effectiveLocalDir(cfg, s.files.Root())
+				localRootByID[row.ID] = root
+				localRoots[filepath.Clean(root)] = true
+			}
 		}
 	}
 	expectedCache := map[string]bool{}
@@ -86,7 +97,11 @@ func (s *Server) storageIntegrityReport(ctx context.Context) (*integrityReport, 
 			kind = s.cfg.StorageBackend
 		}
 		if kind == "local" {
-			expectedLocal[filepath.Clean(filepath.Join(s.files.Root(), blobKey(b.uid, b.kind, b.sha)))] = true
+			root := localRootByID[backendID]
+			if root == "" {
+				root = s.files.Root()
+			}
+			expectedLocal[filepath.Clean(filepath.Join(root, blobKey(b.uid, b.kind, b.sha)))] = true
 		} else {
 			expectedCache[filepath.Clean(s.blobCachePath(backendID, b.uid, b.kind, b.sha))] = true
 		}
@@ -136,27 +151,35 @@ func (s *Server) storageIntegrityReport(ctx context.Context) (*integrityReport, 
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err := filepath.WalkDir(s.files.Root(), func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(s.files.Root(), path)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
-		if !strings.Contains(rel, "/books/files/") && !strings.Contains(rel, "/fonts/files/") {
-			return nil
-		}
-		if !expectedLocal[filepath.Clean(path)] {
-			if info, err := entry.Info(); err == nil {
-				report.OrphanLocal++
-				report.OrphanLocalBytes += info.Size()
+	for root := range localRoots {
+		if _, err := os.Stat(root); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
 			}
+			return nil, err
 		}
-		return nil
-	}); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil || entry.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return nil
+			}
+			rel = filepath.ToSlash(rel)
+			if !strings.Contains(rel, "/books/files/") && !strings.Contains(rel, "/fonts/files/") {
+				return nil
+			}
+			if !expectedLocal[filepath.Clean(path)] {
+				if info, err := entry.Info(); err == nil {
+					report.OrphanLocal++
+					report.OrphanLocalBytes += info.Size()
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
 	}
 	report.FinishedAt = time.Now().UnixMilli()
 	return report, nil
