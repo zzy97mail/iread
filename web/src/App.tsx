@@ -2400,6 +2400,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const [chapterLabel, setChapterLabel] = useState('');
   const [sectionInfo, setSectionInfo] = useState<{ current: number; total: number } | null>(null);
   const [fixedLayout, setFixedLayout] = useState(false);
+  const [pageHeaderCovered, setPageHeaderCovered] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [quote, setQuote] = useState<SelectionQuote | null>(null);
   const [selectionView, setSelectionView] = useState<CustomSelectionView | null>(null);
   const [selectionCopied, setSelectionCopied] = useState(false);
@@ -2620,6 +2622,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     const { signal } = controller;
     const edgeGuardedDocs = new WeakSet<Document>();
     const appearance = appearanceRef.current;
+    setPageHeaderCovered(false);
     const persist = (fraction: number, cfi?: string, index?: number) => {
       if (signal.aborted || closingRef.current) return;
       const value = Number.isFinite(fraction) ? Math.min(1, Math.max(0, fraction)) : 0;
@@ -2805,11 +2808,20 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             }
             doc.addEventListener('contextmenu', contextEvent => contextEvent.preventDefault(), { signal });
             doc.documentElement.dataset.ireadPage = String(index);
+            const updateHeaderCover = () => {
+              const hasBleed = doc.documentElement.classList.contains('iread-bleed-header');
+              setPageHeaderCovered(hasBleed
+                && !el.isFixedLayout
+                && (el.renderer.page ?? 1) <= 1
+                && el.renderer.getAttribute('flow') !== 'scrolled');
+            };
             const remarkBleedHeader = () => {
               if (signal.aborted) return;
               markLargeImagePage(doc);
+              updateHeaderCover();
             };
             markLargeImagePage(doc);
+            updateHeaderCover();
             // Chapter head images are often decoded after the section load
             // event. Mark the page again once the image is actually available.
             requestAnimationFrame(remarkBleedHeader);
@@ -3006,6 +3018,11 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             setChapterLabel(tocItem?.label ?? '');
             setSectionInfo(section ? { current: section.current, total: section.total } : null);
             setCurrentHref(tocItem?.href ?? '');
+            const bleedHeader = currentDoc.current?.documentElement.classList.contains('iread-bleed-header');
+            setPageHeaderCovered(!!bleedHeader
+              && !el.isFixedLayout
+              && (el.renderer.page ?? 1) <= 1
+              && el.renderer.getAttribute('flow') !== 'scrolled');
             persist(fraction ?? (section ? section.current / Math.max(section.total, 1) : 0), cfi, section?.current);
           }, { signal });
           await el.init({ lastLocation: saved?.cfi, showTextStart: true });
@@ -3118,6 +3135,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
         scroller.scrollTop = fraction * next.range;
       });
     } else if (view.current) {
+      if (current.flow === 'scrolled') setPageHeaderCovered(false);
       void applyFoliateAppearance(view.current, current).catch(() => undefined);
     }
   }, [ready, settings, bookTheme]);
@@ -3226,6 +3244,15 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30000);
     return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const updateWidth = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', updateWidth);
+    window.addEventListener('orientationchange', updateWidth);
+    return () => {
+      window.removeEventListener('resize', updateWidth);
+      window.removeEventListener('orientationchange', updateWidth);
+    };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -3431,20 +3458,32 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const footerParts = [settings.pageFooter.left, settings.pageFooter.center, settings.pageFooter.right].map(pageToken);
   const headerVisible = settings.pageHeader.show && headerParts.some(Boolean);
   const footerVisible = settings.pageFooter.show && footerParts.some(Boolean);
-  chromeRef.current = pageChromeSnapshot(headerParts as [string, string, string], footerParts as [string, string, string], headerVisible, footerVisible);
+  const pageHeaderVisible = headerVisible && !pageHeaderCovered;
+  chromeRef.current = pageChromeSnapshot(headerParts as [string, string, string], footerParts as [string, string, string], pageHeaderVisible, footerVisible);
   useEffect(() => {
     const renderer = view.current?.renderer as unknown as MarginalRenderer | undefined;
     renderer?.refreshMarginals?.();
     if (txtHeaderRef.current) paintPageChromeSlot(txtHeaderRef.current, headerParts as [string, string, string], headerVisible);
     if (txtFooterRef.current) paintPageChromeSlot(txtFooterRef.current, footerParts as [string, string, string], footerVisible);
-  }, [headerVisible, footerVisible, headerParts.join('\u001f'), footerParts.join('\u001f'), ready]);
+  }, [headerVisible, footerVisible, pageHeaderCovered, headerParts.join('\u001f'), footerParts.join('\u001f'), ready]);
   useEffect(() => {
     const renderer = view.current?.renderer as unknown as HTMLElement | undefined;
     if (!renderer) return;
-    const margin = headerVisible || footerVisible ? pageChromeMargin(window.innerWidth) : 0;
-    const value = `${margin}px`;
+    const height = pageChromeMargin(viewportWidth);
+    const headerHeight = pageHeaderVisible ? height : 0;
+    const footerHeight = footerVisible ? height : 0;
+    const baseMargin = Math.max(headerHeight, footerHeight);
+    const value = `${baseMargin}px`;
+    if (!view.current?.isFixedLayout) {
+      // Collapse only the header row on chapter head-image pages, so the image
+      // reaches the top while the footer remains in place.
+      const head = `${headerHeight}px`;
+      const foot = `${footerHeight}px`;
+      if (renderer.getAttribute('head-margin') !== head) renderer.setAttribute('head-margin', head);
+      if (renderer.getAttribute('foot-margin') !== foot) renderer.setAttribute('foot-margin', foot);
+    }
     if (renderer.getAttribute('margin') !== value) renderer.setAttribute('margin', value);
-  }, [headerVisible, footerVisible, ready]);
+  }, [pageHeaderVisible, footerVisible, ready, fixedLayout, viewportWidth]);
   const einkTurns = useRef(0);
   const flash = () => {
     if (!(settings.eink || settings.theme === 'eink') || settings.einkRefreshEvery <= 0) return;

@@ -10,7 +10,7 @@ const errors = [];
 page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
 page.on('response', response => { if (response.status() >= 400) console.warn(response.status(), response.url()); });
 const button = name => page.getByRole('button', { name, exact: true });
-const files = ['river.fb2', 'stream.fbz', 'bridge.cbz', 'lamp.pdf'];
+const files = ['river.fb2', 'stream.fbz', 'bridge.cbz', 'lamp.pdf', 'head-image.epub'];
 try {
   await page.goto('/');
   await page.getByRole('button', { name: /立即注册/ }).click();
@@ -23,7 +23,7 @@ try {
   await page.getByRole('button', { name: /导入书籍/ }).click();
   const chooser = await chooserPromise;
   await chooser.setFiles(files.map(name => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))));
-  await page.getByText('已导入 4 本书').waitFor();
+  await page.getByText('已导入 5 本书').waitFor();
   for (const file of files) {
     const [name, ext] = file.split('.');
     // These fixtures now import with their embedded metadata titles; format is stable.
@@ -52,7 +52,22 @@ try {
     await read.click(); await visible(0);
     await page.locator('.reader-loading').waitFor({ state: 'hidden' });
     await page.waitForTimeout(80);
+    if (ext === 'epub') {
+      await page.waitForFunction(() => {
+        const renderer = document.querySelector('foliate-view')?.renderer;
+        return renderer?.getAttribute('head-margin') === '0px'
+          && Number.parseFloat(renderer?.getAttribute('foot-margin') || '0') > 0
+          && renderer?.heads?.[0]?.style.display === 'none';
+      }, null, { timeout: 6000 });
+    }
     await page.keyboard.press('PageDown'); await visible(1);
+    if (ext === 'epub') {
+      await page.waitForFunction(() => {
+        const renderer = document.querySelector('foliate-view')?.renderer;
+        return Number.parseFloat(renderer?.getAttribute('head-margin') || '0') > 0
+          && !!renderer?.heads?.[0]?.textContent?.trim();
+      }, null, { timeout: 6000 });
+    }
     await revealReader(page);
     await button('返回书架').click();
     await page.locator('.reader-shell').waitFor({ state: 'hidden' });

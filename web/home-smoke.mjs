@@ -75,7 +75,7 @@ try {
           const tx2 = database.transaction('sessions', 'readwrite');
           const now = new Date();
           const dayKey = now.toLocaleDateString('sv-SE');
-          const start = new Date(`${dayKey}T10:00:00`).getTime();
+          const start = now.getTime() - 900000;
           tx2.objectStore('sessions').put({
             id: 'home-goal-session', bookId: book.id, startedAt: start, endedAt: start + 900000,
             activeSeconds: 900, chars: 1000, dayKey, updatedAt: Date.now(),
@@ -121,7 +121,7 @@ try {
         const database = request.result;
         const tx = database.transaction('sessions', 'readwrite');
         const dayKey = new Date().toLocaleDateString('sv-SE');
-        const start = new Date(`${dayKey}T11:00:00`).getTime();
+        const start = Date.now() - 3600000;
         tx.objectStore('sessions').put({
           id: 'home-unfinished-session', bookId: 'not-finished-book', startedAt: start, endedAt: start + 3600000,
           activeSeconds: 3600, chars: 5000, dayKey, updatedAt: Date.now(),
