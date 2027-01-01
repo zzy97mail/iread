@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, exitReread, finishReread, getChapterIndex, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveChapterIndex, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, startReread, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
@@ -2328,6 +2328,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const txtHeaderRef = useRef<HTMLDivElement | null>(null);
   const txtFooterRef = useRef<HTMLDivElement | null>(null);
   const chromeRef = useRef<PageChromeSnapshot>(pageChromeSnapshot(['', '', ''], ['', '', ''], false, false));
+  const headerVisibleRef = useRef(false);
+  const footerVisibleRef = useRef(false);
   // Jump target requested when opening from "我的笔记"; applied once after the book is ready.
   const initialAnchor = useRef(anchor);
   const location = useRef('');
@@ -2793,6 +2795,25 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           await applyFoliateAppearance(el, appearance);
           const marginalRenderer = el.renderer as unknown as MarginalRenderer;
           marginalRenderer.setMarginalRenderer?.(() => paintMarginals(marginalRenderer, chromeRef.current));
+          const applyHeaderCover = (covered: boolean) => {
+            if (el.isFixedLayout) {
+              setPageHeaderCovered(false);
+              return;
+            }
+            const height = pageChromeMargin(window.innerWidth);
+            const head = `${headerVisibleRef.current && !covered ? height : 0}px`;
+            const foot = `${footerVisibleRef.current ? height : 0}px`;
+            const base = `${Math.max(Number.parseFloat(head), Number.parseFloat(foot))}px`;
+            const target = el.renderer as unknown as MarginalRenderer & HTMLElement;
+            if (target.getAttribute('head-margin') !== head) target.setAttribute('head-margin', head);
+            if (target.getAttribute('foot-margin') !== foot) target.setAttribute('foot-margin', foot);
+            if (target.getAttribute('margin') !== base) target.setAttribute('margin', base);
+            const current = chromeRef.current;
+            chromeRef.current = pageChromeSnapshot(current.header, current.footer,
+              headerVisibleRef.current && !covered, footerVisibleRef.current);
+            target.refreshMarginals?.();
+            setPageHeaderCovered(covered);
+          };
           el.addEventListener('load', event => {
             const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
             currentDoc.current = doc;
@@ -2810,7 +2831,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             doc.documentElement.dataset.ireadPage = String(index);
             const updateHeaderCover = () => {
               const hasBleed = doc.documentElement.classList.contains('iread-bleed-header');
-              setPageHeaderCovered(hasBleed
+              applyHeaderCover(hasBleed
                 && !el.isFixedLayout
                 && (el.renderer.page ?? 1) <= 1
                 && el.renderer.getAttribute('flow') !== 'scrolled');
@@ -3019,7 +3040,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             setSectionInfo(section ? { current: section.current, total: section.total } : null);
             setCurrentHref(tocItem?.href ?? '');
             const bleedHeader = currentDoc.current?.documentElement.classList.contains('iread-bleed-header');
-            setPageHeaderCovered(!!bleedHeader
+            applyHeaderCover(!!bleedHeader
               && !el.isFixedLayout
               && (el.renderer.page ?? 1) <= 1
               && el.renderer.getAttribute('flow') !== 'scrolled');
@@ -3458,15 +3479,17 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
   const footerParts = [settings.pageFooter.left, settings.pageFooter.center, settings.pageFooter.right].map(pageToken);
   const headerVisible = settings.pageHeader.show && headerParts.some(Boolean);
   const footerVisible = settings.pageFooter.show && footerParts.some(Boolean);
+  headerVisibleRef.current = headerVisible;
+  footerVisibleRef.current = footerVisible;
   const pageHeaderVisible = headerVisible && !pageHeaderCovered;
   chromeRef.current = pageChromeSnapshot(headerParts as [string, string, string], footerParts as [string, string, string], pageHeaderVisible, footerVisible);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const renderer = view.current?.renderer as unknown as MarginalRenderer | undefined;
     renderer?.refreshMarginals?.();
     if (txtHeaderRef.current) paintPageChromeSlot(txtHeaderRef.current, headerParts as [string, string, string], headerVisible);
     if (txtFooterRef.current) paintPageChromeSlot(txtFooterRef.current, footerParts as [string, string, string], footerVisible);
   }, [headerVisible, footerVisible, pageHeaderCovered, headerParts.join('\u001f'), footerParts.join('\u001f'), ready]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const renderer = view.current?.renderer as unknown as HTMLElement | undefined;
     if (!renderer) return;
     const height = pageChromeMargin(viewportWidth);
