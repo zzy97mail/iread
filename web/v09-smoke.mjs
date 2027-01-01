@@ -86,6 +86,17 @@ try {
     return /iRead-/.test(family) && document.fonts.check(`16px ${family.split(',')[0]}`);
   });
   assert.equal(await page.locator('.font-name-preview').first().innerText(), fontName);
+  // A generated font with vhea 1.0.1 (invalid table version) must be repaired
+  // on the client before Chromium/OTS rejects the whole face.
+  const brokenFont = fileURLToPath(new URL('./fixtures/vhea-1.0.1.ttf', import.meta.url));
+  await page.locator('input[type=file][accept*=".ttf"]').setInputFiles(brokenFont);
+  await page.getByText('已导入字体 vhea-1.0.1').waitFor();
+  await page.waitForFunction(() => {
+    const el = [...document.querySelectorAll('.font-name-preview')].find(node => node.textContent === 'vhea-1.0.1');
+    if (!el) return false;
+    const family = getComputedStyle(el).fontFamily;
+    return /iRead-/.test(family) && document.fonts.check(`16px ${family.split(',')[0]}`);
+  });
   // font binary synced to server
   await page.getByText('↻ 同步', { exact: true }).waitFor({ timeout: 30000 });
   await page.getByText('↻ 同步', { exact: true }).click();

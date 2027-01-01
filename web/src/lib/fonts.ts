@@ -28,10 +28,35 @@ function familyFor(id: string): string {
   return `iRead-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 }
 
+/**
+ * Some generated fonts carry vhea version 0x00010001 (1.0.1) instead of the
+ * OpenType 1.0 value 0x00010000. FontTools accepts it, but Chromium/OTS
+ * rejects the whole face as invalid font data. Repair only that known table
+ * field in place; the stored font bytes and SHA stay untouched.
+ */
+function repairFontData(buffer: ArrayBuffer): ArrayBuffer {
+  if (buffer.byteLength < 12) return buffer;
+  const view = new DataView(buffer);
+  const sfnt = view.getUint32(0, false);
+  if (sfnt !== 0x00010000 && sfnt !== 0x4f54544f && sfnt !== 0x74727565) return buffer;
+  const tables = view.getUint16(4, false);
+  for (let i = 0; i < tables; i++) {
+    const record = 12 + i * 16;
+    if (record + 16 > buffer.byteLength) break;
+    if (view.getUint32(record, false) !== 0x76686561) continue; // 'vhea'
+    const offset = view.getUint32(record + 8, false);
+    if (offset + 4 <= buffer.byteLength && view.getUint32(offset, false) === 0x00010001) {
+      view.setUint32(offset, 0x00010000, false);
+    }
+    break;
+  }
+  return buffer;
+}
+
 async function install(font: FontEntry): Promise<boolean> {
   if (installed.has(font.family) || !font.data) return false;
   try {
-    const buf = await font.data.arrayBuffer();
+    const buf = repairFontData(await font.data.arrayBuffer());
     const face = new FontFace(font.family, buf);
     await face.load();
     document.fonts.add(face);
@@ -119,7 +144,8 @@ export async function fontFaceCss(family: string): Promise<string> {
   if (!withData.data) return '';
   let url = faceUrls.get(family);
   if (!url) {
-    url = URL.createObjectURL(withData.data);
+    const repaired = repairFontData(await withData.data.arrayBuffer());
+    url = URL.createObjectURL(new Blob([repaired], { type: withData.data.type || 'font/ttf' }));
     faceUrls.set(family, url);
   }
   return `@font-face { font-family: "${family}"; src: url("${url}"); }`;
