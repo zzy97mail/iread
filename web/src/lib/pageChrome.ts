@@ -13,10 +13,13 @@ export function pageChromeMargin(viewportWidth: number): number {
   return viewportWidth <= 760 ? 23 : 26;
 }
 
+export function pageChromeSectionConfigured(settings: ReaderSettings, key: 'pageHeader' | 'pageFooter'): boolean {
+  const chrome = settings[key];
+  return chrome.show && [chrome.left, chrome.center, chrome.right].some(token => token !== 'none');
+}
+
 export function pageChromeConfigured(settings: ReaderSettings): boolean {
-  const configured = (chrome: ReaderSettings['pageHeader'] | ReaderSettings['pageFooter']) =>
-    chrome.show && [chrome.left, chrome.center, chrome.right].some(token => token !== 'none');
-  return configured(settings.pageHeader) || configured(settings.pageFooter);
+  return pageChromeSectionConfigured(settings, 'pageHeader') || pageChromeSectionConfigured(settings, 'pageFooter');
 }
 
 const TEXT_ALIGN = ['left', 'center', 'right'] as const;

@@ -52,21 +52,27 @@ try {
     await read.click(); await visible(0);
     await page.locator('.reader-loading').waitFor({ state: 'hidden' });
     await page.waitForTimeout(80);
+    let headMargin = null;
     if (ext === 'epub') {
       await page.waitForFunction(() => {
         const renderer = document.querySelector('foliate-view')?.renderer;
-        return renderer?.getAttribute('head-margin') === '0px'
+        const image = renderer?.getContents?.()[0]?.doc?.querySelector('.iread-bleed-image');
+        return renderer?.hasAttribute('head-overlay')
+          && Number.parseFloat(renderer?.getAttribute('head-margin') || '0') > 0
           && Number.parseFloat(renderer?.getAttribute('foot-margin') || '0') > 0
-          && renderer?.heads?.[0]?.style.display === 'none';
+          && renderer?.heads?.[0]?.style.display === 'none'
+          && Math.abs(image?.getBoundingClientRect().top ?? -1) < 0.5;
       }, null, { timeout: 6000 });
+      headMargin = await page.evaluate(() => document.querySelector('foliate-view')?.renderer?.getAttribute('head-margin'));
     }
     await page.keyboard.press('PageDown'); await visible(1);
     if (ext === 'epub') {
-      await page.waitForFunction(() => {
+      await page.waitForFunction(expected => {
         const renderer = document.querySelector('foliate-view')?.renderer;
-        return Number.parseFloat(renderer?.getAttribute('head-margin') || '0') > 0
+        return renderer?.getAttribute('head-margin') === expected
+          && renderer?.heads?.[0]?.style.display === 'grid'
           && !!renderer?.heads?.[0]?.textContent?.trim();
-      }, null, { timeout: 6000 });
+      }, headMargin, { timeout: 6000 });
     }
     await revealReader(page);
     await button('返回书架').click();

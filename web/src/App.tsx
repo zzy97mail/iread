@@ -32,7 +32,7 @@ import { shareCard } from './lib/shareCard';
 import { PageChromeSettings } from './PageChromeSettings';
 import { CustomSelect } from './CustomSelect';
 import { BigRange } from './BigRange';
-import { paintPageChromeSlot, pageChromeConfigured, pageChromeMargin, pageChromeSnapshot, type PageChromeSnapshot } from './lib/pageChrome';
+import { paintPageChromeSlot, pageChromeConfigured, pageChromeMargin, pageChromeSectionConfigured, pageChromeSnapshot, type PageChromeSnapshot } from './lib/pageChrome';
 import { applyUpdate, useUpdateState } from './lib/update';
 import { applyAuthStatusBarColor, applyReaderStatusBarColor, applyShellStatusBarColor } from './lib/themeColor';
 
@@ -2259,7 +2259,8 @@ function applyTxtAppearance(pre: HTMLPreElement, settings: ReaderSettings) {
 
 async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings) {
   const eink = settings.eink || settings.theme === 'eink';
-  el.renderer.setAttribute('flow', eink ? 'paginated' : settings.flow);
+  const flow = eink ? 'paginated' : settings.flow;
+  el.renderer.setAttribute('flow', flow);
   // The page frame fills the screen; the reading margin is applied inside the
   // page content, so page-turn animation clips at the screen edge, not early.
   el.renderer.setAttribute('gap', '0%');
@@ -2278,14 +2279,22 @@ async function applyFoliateAppearance(el: FoliateView, settings: ReaderSettings)
   const accent = getComputedStyle(el).getPropertyValue('--accent').trim() || '#0066cc';
   const selectionBg = `color-mix(in srgb, ${accent} 28%, transparent)`;
   const customTouch = window.matchMedia('(pointer: coarse)').matches;
+  const headBand = !el.isFixedLayout && flow === 'paginated' && pageChromeSectionConfigured(settings, 'pageHeader')
+    ? pageChromeMargin(window.innerWidth) : 0;
+  const bleedTop = settings.marginTop + headBand;
   const selectionCss = customTouch
     ? 'html, body, * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; } *::selection { background: transparent !important; }'
     : `*::selection { background: ${selectionBg} !important; color: inherit !important; }`;
   const imageMaxHeight = Math.max(80, (el.clientHeight || window.innerHeight) - settings.marginTop - settings.marginBottom - 8);
   const imageCss = `img, svg { max-width: 100% !important; max-height: ${imageMaxHeight}px !important; height: auto !important; object-fit: contain !important; } img { display: block !important; margin-left: auto !important; margin-right: auto !important; break-inside: avoid !important; page-break-inside: avoid !important; } figure { max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }`;
   const coverCss = `html.iread-cover-page, html.iread-cover-page body { height: 100% !important; } html.iread-cover-page body { display: flex !important; align-items: center !important; justify-content: center !important; overflow: hidden !important; margin: 0 !important; padding: 0 !important; } html.iread-cover-page body > div, html.iread-cover-page body > p, html.iread-cover-page body > figure, html.iread-cover-page body > section { width: 100% !important; height: 100% !important; margin: 0 !important; padding: 0 !important; display: flex !important; align-items: center !important; justify-content: center !important; } html.iread-cover-page img, html.iread-cover-page svg { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; }`;
-  const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${settings.marginTop}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header .iread-bleed-image svg { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
+  const bleedCss = `html.iread-bleed-header .iread-bleed-image { margin-top: -${bleedTop}px !important; margin-left: -${settings.margin}px !important; margin-right: -${settings.margin}px !important; width: calc(100% + ${settings.margin * 2}px) !important; max-width: none !important; padding: 0 !important; } html.iread-bleed-header .iread-bleed-image img, html.iread-bleed-header .iread-bleed-image svg { width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; }`;
   el.renderer.setStyles?.(`${faceCss} html, body { background: ${readerBg} !important; color: ${readerFg} !important; touch-action: pan-x pan-y !important; overscroll-behavior-x: none !important; overscroll-behavior-y: none !important; } body { padding: ${settings.marginTop}px ${settings.margin}px ${settings.marginBottom}px !important; box-sizing: border-box !important; } html:not(.iread-preserve-layout) p { margin-top: 0 !important; margin-bottom: ${settings.paragraphSpacing}em !important; } ${selectionCss} ${imageCss} ${coverCss} ${bleedCss} html:not(.iread-preserve-layout) body, html:not(.iread-preserve-layout) p { font-family: ${fontStack(font)} !important; font-size: ${settings.fontSize}px !important; line-height: ${settings.lineHeight} !important; font-weight: ${settings.fontWeight} !important; text-align: ${settings.justify ? 'justify' : 'start'} !important; hyphens: ${settings.hyphenate ? 'auto' : 'manual'} !important; text-indent: ${settings.indent ? '2em' : '0'} !important; }`);
+  const contents = el.renderer.getContents?.() as { doc?: Document }[] | undefined;
+  el.renderer.toggleAttribute('head-overlay', !!(
+    !el.isFixedLayout && flow === 'paginated'
+    && contents?.some(content => content.doc?.documentElement.classList.contains('iread-bleed-header'))
+  ));
 }
 
 type ReaderPanel = 'toc' | 'notes' | 'progress' | 'display' | 'more' | 'search' | 'compose' | null;
@@ -2795,23 +2804,22 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           await applyFoliateAppearance(el, appearance);
           const marginalRenderer = el.renderer as unknown as MarginalRenderer;
           marginalRenderer.setMarginalRenderer?.(() => paintMarginals(marginalRenderer, chromeRef.current));
+          const syncHeadOverlay = (doc: Document | null | undefined) => {
+            const target = el.renderer as unknown as HTMLElement;
+            const overlay = !el.isFixedLayout
+              && target.getAttribute('flow') === 'paginated'
+              && !!doc?.documentElement.classList.contains('iread-bleed-header');
+            target.toggleAttribute('head-overlay', overlay);
+          };
           const applyHeaderCover = (covered: boolean) => {
             if (el.isFixedLayout) {
               setPageHeaderCovered(false);
               return;
             }
-            const height = pageChromeMargin(window.innerWidth);
-            const head = `${headerVisibleRef.current && !covered ? height : 0}px`;
-            const foot = `${footerVisibleRef.current ? height : 0}px`;
-            const base = `${Math.max(Number.parseFloat(head), Number.parseFloat(foot))}px`;
-            const target = el.renderer as unknown as MarginalRenderer & HTMLElement;
-            if (target.getAttribute('head-margin') !== head) target.setAttribute('head-margin', head);
-            if (target.getAttribute('foot-margin') !== foot) target.setAttribute('foot-margin', foot);
-            if (target.getAttribute('margin') !== base) target.setAttribute('margin', base);
             const current = chromeRef.current;
             chromeRef.current = pageChromeSnapshot(current.header, current.footer,
               headerVisibleRef.current && !covered, footerVisibleRef.current);
-            target.refreshMarginals?.();
+            (el.renderer as unknown as MarginalRenderer).refreshMarginals?.();
             setPageHeaderCovered(covered);
           };
           el.renderer.addEventListener('beforepage', event => {
@@ -2838,6 +2846,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             doc.documentElement.dataset.ireadPage = String(index);
             const updateHeaderCover = () => {
               const hasBleed = doc.documentElement.classList.contains('iread-bleed-header');
+              syncHeadOverlay(doc);
               applyHeaderCover(hasBleed
                 && !el.isFixedLayout
                 && (el.renderer.page ?? 1) <= 1
@@ -3047,6 +3056,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             setSectionInfo(section ? { current: section.current, total: section.total } : null);
             setCurrentHref(tocItem?.href ?? '');
             const bleedHeader = currentDoc.current?.documentElement.classList.contains('iread-bleed-header');
+            syncHeadOverlay(currentDoc.current);
             applyHeaderCover(!!bleedHeader
               && !el.isFixedLayout
               && (el.renderer.page ?? 1) <= 1
@@ -3500,7 +3510,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     const renderer = view.current?.renderer as unknown as HTMLElement | undefined;
     if (!renderer) return;
     const height = pageChromeMargin(viewportWidth);
-    const headerHeight = pageHeaderVisible ? height : 0;
+    const headerHeight = headerVisible ? height : 0;
     const footerHeight = footerVisible ? height : 0;
     const baseMargin = Math.max(headerHeight, footerHeight);
     const value = `${baseMargin}px`;
@@ -3513,7 +3523,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
       if (renderer.getAttribute('foot-margin') !== foot) renderer.setAttribute('foot-margin', foot);
     }
     if (renderer.getAttribute('margin') !== value) renderer.setAttribute('margin', value);
-  }, [pageHeaderVisible, footerVisible, ready, fixedLayout, viewportWidth]);
+  }, [headerVisible, footerVisible, ready, fixedLayout, viewportWidth]);
   const einkTurns = useRef(0);
   const flash = () => {
     if (!(settings.eink || settings.theme === 'eink') || settings.einkRefreshEvery <= 0) return;

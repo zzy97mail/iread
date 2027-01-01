@@ -308,7 +308,7 @@ class View {
         this.setImageSize()
         this.expand()
     }
-    columnize({ width, height, gap, columnWidth }) {
+    columnize({ width, height, gap, columnWidth, headPadding = 0 }) {
         const vertical = this.#vertical
         this.#size = vertical ? height : width
 
@@ -322,7 +322,7 @@ class View {
             ...(vertical
                 ? { 'width': `${width}px` }
                 : { 'height': `${height}px` }),
-            'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
+            'padding': vertical ? `${gap / 2 + headPadding}px 0 ${gap / 2}px` : `${headPadding}px ${gap / 2}px 0`,
             'overflow': 'hidden',
             // force wrap long words
             'overflow-wrap': 'break-word',
@@ -428,7 +428,7 @@ class View {
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
     static observedAttributes = [
-        'flow', 'gap', 'margin', 'head-margin', 'foot-margin',
+        'flow', 'gap', 'margin', 'head-margin', 'foot-margin', 'head-overlay',
         'max-inline-size', 'max-block-size', 'max-column-count',
     ]
     #root = this.attachShadow({ mode: 'closed' })
@@ -529,6 +529,16 @@ export class Paginator extends HTMLElement {
         #top.scrolled #footer {
             grid-column: 1 / -1;
             grid-row: 3;
+        }
+        :host([head-overlay]) #top {
+            grid-template-rows: 0 1fr var(--_foot-margin);
+        }
+        :host([head-overlay]) #header {
+            align-self: start;
+            z-index: 2;
+        }
+        :host([head-overlay]) #container {
+            z-index: 1;
         }
         #header {
             grid-column: 3 / 4;
@@ -653,6 +663,9 @@ export class Paginator extends HTMLElement {
             case 'flow':
                 this.render()
                 break
+            case 'head-overlay':
+                this.render()
+                break
             case 'head-margin':
             case 'foot-margin':
                 this.#top.style.setProperty('--_' + name, value)
@@ -721,6 +734,8 @@ export class Paginator extends HTMLElement {
         const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
         const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
         const margin = parseFloat(style.getPropertyValue('--_margin'))
+        const headMargin = parseFloat(style.getPropertyValue('--_head-margin'))
+        const headPadding = this.hasAttribute('head-overlay') ? headMargin : 0
         this.#margin = margin
 
         const g = parseFloat(style.getPropertyValue('--_gap')) / 100
@@ -764,7 +779,7 @@ export class Paginator extends HTMLElement {
             this.#header.replaceChildren(...heads)
             this.#footer.replaceChildren(...feet)
             this.#renderMarginals()
-            return { flow, margin, gap, columnWidth }
+            return { flow, margin, gap, columnWidth, headPadding }
         }
 
         const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
@@ -789,7 +804,7 @@ export class Paginator extends HTMLElement {
         this.#footer.replaceChildren(...feet)
         this.#renderMarginals()
 
-        return { height, width, margin, gap, columnWidth }
+        return { height, width, margin, gap, columnWidth, headPadding }
     }
     render() {
         if (!this.#view || !this.#view.document) return
