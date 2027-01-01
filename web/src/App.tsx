@@ -2814,6 +2814,13 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
             target.refreshMarginals?.();
             setPageHeaderCovered(covered);
           };
+          el.renderer.addEventListener('beforepage', event => {
+            const { page, pages } = (event as CustomEvent<{ page: number; pages: number }>).detail;
+            if (el.isFixedLayout || el.renderer.getAttribute('flow') === 'scrolled') return;
+            if (!Number.isFinite(page) || !Number.isFinite(pages) || page <= 0 || page >= pages - 1) return;
+            const hasBleed = currentDoc.current?.documentElement.classList.contains('iread-bleed-header');
+            applyHeaderCover(!!hasBleed && page <= 1);
+          }, { signal });
           el.addEventListener('load', event => {
             const { doc, index } = (event as CustomEvent<{ doc: Document; index: number }>).detail;
             currentDoc.current = doc;
