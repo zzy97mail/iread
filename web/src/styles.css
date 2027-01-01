@@ -1152,6 +1152,7 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 
 /* folders and books share one sorted grid */
 .book-grid.shelf-mixed-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px 14px; }
+.shelf-load-more { display: flex; justify-content: center; margin: 22px 0 4px; }
 .shelf-layout-two .book-grid.shelf-mixed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .shelf-layout-three .book-grid.shelf-mixed-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .shelf-layout-four .book-grid.shelf-mixed-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

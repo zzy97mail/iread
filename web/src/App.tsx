@@ -16,8 +16,9 @@ import { computeBookOpenLayout } from './bookOpenGeometry';
 import { BookSearch, type FixedSearchResult, type SearchHit, type SearchView } from './BookSearch';
 import { clearMarks, markInk, paintMarks, revealText, selectedText, textAnchor } from './lib/textAnchors';
 import { MARK_COLORS, markColor } from './lib/textAnchors';
-import { ensureFontReady, ensureFontsLoaded, fontFaceCss, fontStack, isCustomFontFamily } from './lib/fonts';
+import { ensureFontReady, loadFontMetadata, fontFaceCss, fontStack, isCustomFontFamily } from './lib/fonts';
 import { Notes } from './Notes';
+import { perfMark } from './lib/perf';
 import { extractBookMetadata, shrinkCover } from './lib/metadata';
 import { Settings, type SettingsSection } from './Settings';
 import { StorageSettings } from './StorageSettings';
@@ -73,6 +74,8 @@ const SHELF_LAYOUTS: [ShelfLayout, string][] = [
   ['auto', '自动'], ['two', '两列'], ['three', '三列'], ['four', '四列'], ['five', '五列'], ['compact', '紧凑'],
 ];
 const BOOK_STATUS_RANK: Record<string, number> = { reading: 0, want: 1, shelved: 2, finished: 3, dropped: 4 };
+let shelfReadyMarked = false;
+const SHELF_RENDER_PAGE = 120;
 
 const navItems = [
   { key: 'home', label: '阅读', aria: '阅读首页', icon: 'home' },
@@ -176,15 +179,16 @@ export default function App() {
     const available = new Set(files);
     for (const book of all) book.source = available.has(book.id) ? 'local' : 'server';
     setBooks(all.filter(book => !book.deleted).sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt)));
+    if (!shelfReadyMarked) { shelfReadyMarked = true; perfMark('shelf-ready'); }
     setRecordBooks([...all].sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt)));
     setSettings(prefs);
     if (options.fast) {
       // The first frame should show the cached library immediately. Metadata
       // backfill and font registration can finish silently afterwards.
       void backfillBookInfo().then(changed => changed ? void load() : undefined).catch(() => undefined);
-      void ensureFontsLoaded().then(setFonts).catch(() => setFonts([]));
+      void loadFontMetadata().then(setFonts).catch(() => setFonts([]));
     } else {
-      await ensureFontsLoaded().then(setFonts).catch(() => setFonts([]));
+      await loadFontMetadata().then(setFonts).catch(() => setFonts([]));
     }
   }, []);
 
@@ -728,7 +732,7 @@ export default function App() {
       {page === 'settings' && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage(settingsReturn)}><Icon name="back" size={16} />{settingsReturn === 'me' ? '返回我的' : settingsReturn === 'home' ? '返回阅读' : settingsReturn === 'stats' ? '返回统计' : '返回'}</button></div>
         <Settings section={settingsSection} settings={settings} fonts={fonts} onSave={applySettingsPatch}
-          onFontsChanged={async () => { try { setFonts(await ensureFontsLoaded()); } catch { setToast('无法读取字体'); } }} notify={setToast} />
+          onFontsChanged={async () => { try { setFonts(await loadFontMetadata()); } catch { setToast('无法读取字体'); } }} notify={setToast} />
       </>}
       {page === 'storage' && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
@@ -1023,6 +1027,8 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
   const [movingBook, setMovingBook] = useState<Book | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const [renderLimit, setRenderLimit] = useState(SHELF_RENDER_PAGE);
   const [layout, setLayout] = useState<ShelfLayout>(() => {
     try {
       const saved = localStorage.getItem('iread.shelfLayout');
@@ -1200,6 +1206,21 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
     else primary = (a.kind === 'folder' ? a.collection.updatedAt : a.book.lastOpenedAt || a.book.addedAt || 0) - (b.kind === 'folder' ? b.collection.updatedAt : b.book.lastOpenedAt || b.book.addedAt || 0);
     return primary * direction || nameA.localeCompare(nameB, 'zh-CN') || (a.kind === 'folder' ? a.collection.id : a.book.id).localeCompare(b.kind === 'folder' ? b.collection.id : b.book.id);
   });
+  useEffect(() => {
+    setRenderLimit(SHELF_RENDER_PAGE);
+  }, [query, tagFilter, collectionId, sort, sortDir]);
+  const loadMore = () => setRenderLimit(current => Math.min(mixedItems.length, current + SHELF_RENDER_PAGE));
+  useEffect(() => {
+    const node = loadMoreRef.current;
+    if (!node || mixedItems.length <= renderLimit) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      setRenderLimit(current => Math.min(mixedItems.length, current + SHELF_RENDER_PAGE));
+    }, { rootMargin: '600px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [mixedItems.length, renderLimit]);
   const allTags = [...new Set(books.flatMap(b => b.tags ?? []))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const categoryOptions = collections
     .map(collection => ({ value: collection.id, label: categoryPath(collection.id).map(c => c.name).join(' / ') }))
@@ -1365,7 +1386,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
         setCardMenu(book);
       }}>
       <button className="cover" aria-label={`${remote ? '下载' : '阅读'}《${displayTitle(book)}》`} disabled={remote && (offline || !!busy)} onClick={event => remote ? void download(book) : onOpen(book, event.currentTarget)}>
-        {book.cover ? <img className="cover-image" src={book.cover} alt="" /> : <><span>{displayTitle(book).slice(0, 1)}</span><small>{formatLabel[book.format] || book.format.toUpperCase()}</small></>}
+        {book.cover ? <img className="cover-image" src={book.cover} alt="" loading="lazy" decoding="async" /> : <><span>{displayTitle(book).slice(0, 1)}</span><small>{formatLabel[book.format] || book.format.toUpperCase()}</small></>}
       </button>
       <div className="book-meta"><h3 title={displayTitle(book)}>{displayTitle(book)}</h3>
         <p className="book-author-row"><span className="book-author">{displayAuthor(book)}</span><span className="book-progress">{Math.round((progressMap[book.id] ?? 0) * 100)}%</span></p>
@@ -1425,7 +1446,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
         <span key={collection.id}><span aria-hidden="true">/</span><button type="button" onClick={() => setCollectionId(collection.id)} aria-current={index === activePath.length - 1 ? 'page' : undefined}>{collection.name}</button></span>)}
     </nav>}
     {mixedItems.length > 0 && <div className="book-grid shelf-mixed-grid">
-      {mixedItems.map(item => {
+      {mixedItems.slice(0, renderLimit).map(item => {
         if (item.kind === 'book') return renderBookCard(item.book);
         const { collection, count, preview } = item;
         const slots = [...preview, ...Array(Math.max(0, 4 - preview.length)).fill(null)];
@@ -1453,7 +1474,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
           }}>
           <button type="button" className="category-main" onClick={() => setCollectionId(collection.id)} aria-label={`打开分类：${collection.name}`}>
             <span className="category-covers" aria-hidden="true">{slots.map((book, index) => book
-              ? <span className="category-cover" key={book.id}>{book.cover ? <img src={book.cover} alt="" /> : <span>{displayTitle(book).slice(0, 1)}</span>}</span>
+              ? <span className="category-cover" key={book.id}>{book.cover ? <img src={book.cover} alt="" loading="lazy" decoding="async" /> : <span>{displayTitle(book).slice(0, 1)}</span>}</span>
               : <span className="category-cover is-empty" key={`empty-${index}`} />)}</span>
           </button>
           <div className="category-meta">
@@ -1463,6 +1484,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
         </article>;
       })}
     </div>}
+    {mixedItems.length > renderLimit && <div className="shelf-load-more"><button ref={loadMoreRef} type="button" className="secondary" onClick={loadMore}>加载更多（已显示 {Math.min(renderLimit, mixedItems.length)} / {mixedItems.length}）</button></div>}
     {!mixedItems.length ? <div className="empty-state"><h3>{!books.length ? '书架还是空的' : searching ? '没有符合条件的书' : '这个分类还是空的'}</h3><p>{!books.length ? '支持 EPUB、PDF、TXT、MOBI、AZW3、FB2、CBZ，导入一本书开始阅读。' : searching ? '试试其他书名或筛选条件。' : '可以通过书架操作菜单导入书籍或创建分类。'}</p></div> : null}
     {scopedBooks.length > 0 && <div className="shelf-total">共 {scopedBooks.length} 本书籍</div>}
     {importItems.length > 0 && <div className="import-queue" role="status" aria-live="polite">

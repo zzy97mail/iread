@@ -2,10 +2,11 @@ import { addFont, deleteFont, listFonts, updateFont } from './db';
 import type { FontEntry } from '../types';
 import { sha256Hex } from './util';
 import { downloadBlob } from './api';
+import { perfMark, perfMeasure } from './perf';
 
 const FONT_VALUE = 'font';
 const ACCEPTED = ['ttf', 'otf', 'woff', 'woff2'];
-const MAX_FONT_BYTES = 12 * 1024 * 1024;
+const MAX_FONT_BYTES = 30 * 1024 * 1024;
 
 /** families successfully registered with the document */
 const installed = new Set<string>();
@@ -55,6 +56,9 @@ function repairFontData(buffer: ArrayBuffer): ArrayBuffer {
 
 async function install(font: FontEntry): Promise<boolean> {
   if (installed.has(font.family) || !font.data) return false;
+  const startMark = `font-install-start:${font.family}`;
+  const endMark = `font-install-end:${font.family}`;
+  perfMark(startMark);
   try {
     const buf = repairFontData(await font.data.arrayBuffer());
     const face = new FontFace(font.family, buf);
@@ -62,14 +66,23 @@ async function install(font: FontEntry): Promise<boolean> {
     document.fonts.add(face);
     installed.add(font.family);
     installedFaces.set(font.family, face);
+    perfMark(endMark);
+    perfMeasure(`font-install:${font.family}`, startMark, endMark);
     return true;
   } catch (err) {
+    perfMark(endMark);
+    perfMeasure(`font-install:${font.family}`, startMark, endMark);
     console.warn('字体加载失败', font.name, err);
     return false;
   }
 }
 
-/** Register every locally stored font. Safe to call repeatedly. */
+/** List font metadata without installing any faces. */
+export async function loadFontMetadata(): Promise<FontEntry[]> {
+  return listFonts();
+}
+
+/** Register every locally stored font. Kept for callers that explicitly need all faces. */
 export async function ensureFontsLoaded(): Promise<FontEntry[]> {
   const fonts = await listFonts();
   await Promise.all(fonts.map(f => install(f)));
@@ -92,7 +105,7 @@ export async function importFontFile(file: File): Promise<FontEntry> {
   const ext = file.name.slice(file.name.lastIndexOf('.') + 1).toLowerCase();
   if (!ACCEPTED.includes(ext)) throw new Error('仅支持 ttf / otf / woff / woff2 字体文件');
   if (!file.size) throw new Error('字体文件为空');
-  if (file.size > MAX_FONT_BYTES) throw new Error('字体文件超过 12MB');
+  if (file.size > MAX_FONT_BYTES) throw new Error('字体文件超过 30MB');
   const data = file.slice(0, file.size, file.type || 'font/ttf');
   const sha256 = await sha256Hex(await data.arrayBuffer());
   const existing = (await listFonts()).find(f => f.sha256 === sha256);

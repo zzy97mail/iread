@@ -23,6 +23,8 @@ type BlobMeta struct {
 	BackendID string `json:"backendId,omitempty"`
 }
 
+const maxFontUploadBytes = 30 << 20
+
 var bookExts = map[string]bool{".epub": true, ".pdf": true, ".txt": true, ".mobi": true, ".azw3": true, ".fb2": true, ".cbz": true, ".fbz": true}
 var fontExts = map[string]bool{".ttf": true, ".otf": true, ".woff2": true, ".woff": true}
 
@@ -124,8 +126,16 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "unsupported_type", "不支持的文件类型")
 		return
 	}
+	if kind == "font" && r.ContentLength > maxFontUploadBytes {
+		writeErr(w, http.StatusRequestEntityTooLarge, "font_too_large", "字体文件超过 30MB")
+		return
+	}
 	// A retry after a lost response can be an existing file even at full quota.
-	limit := s.store.userQuotaBytes(u.ID)
+	quota := s.store.userQuotaBytes(u.ID)
+	limit := quota
+	if kind == "font" && maxFontUploadBytes < limit {
+		limit = maxFontUploadBytes
+	}
 	if err := s.files.EnsureUser(u.ID); err != nil {
 		writeErr(w, http.StatusInternalServerError, "io_error", "无法创建用户目录")
 		return
@@ -143,6 +153,10 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n > limit {
+		if kind == "font" && n > maxFontUploadBytes {
+			writeErr(w, http.StatusRequestEntityTooLarge, "font_too_large", "字体文件超过 30MB")
+			return
+		}
 		writeErr(w, http.StatusInsufficientStorage, "quota_exceeded", "容量配额不足")
 		return
 	}
@@ -161,7 +175,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"duplicate": true, "blob": s.blobMeta(existingID)})
 		return
 	}
-	if n > s.store.userQuotaBytes(u.ID)-s.store.userUsedBytes(u.ID) {
+	if n > quota-s.store.userUsedBytes(u.ID) {
 		writeErr(w, http.StatusInsufficientStorage, "quota_exceeded", "容量配额不足")
 		return
 	}
@@ -189,7 +203,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	contentLock := s.userContentLock(u.ID)
 	contentLock.Lock()
-	persistErr := s.persistUser(u.ID)
+	persistErr := s.persistUserBlobs(u.ID, []string{kind})
 	contentLock.Unlock()
 	if persistErr != nil {
 		log.Printf("persist user %d after upload failed: %v", u.ID, persistErr)
@@ -249,7 +263,7 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 		}
 		s.removeCachedBlob(meta.BackendID, u.ID, kind, meta.Sha256)
 		_, _ = s.store.data.Exec(`DELETE FROM blobs WHERE id=?`, id)
-		persistErr := s.persistUser(u.ID)
+		persistErr := s.persistUserBlobs(u.ID, []string{meta.Kind})
 		contentLock.Unlock()
 		if persistErr != nil {
 			log.Printf("persist user %d after blob delete failed: %v", u.ID, persistErr)

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -200,6 +201,22 @@ func (f *UserFolders) LoadUser(uid int64) ([]StoredItem, []SyncChange, []BlobMet
 }
 
 func (f *UserFolders) SaveUser(uid int64, items []StoredItem, changes []SyncChange, blobs []BlobMeta) error {
+	if err := f.SaveUserItems(uid, items, itemKinds); err != nil {
+		return err
+	}
+	if err := f.WriteUserChanges(uid, changes); err != nil {
+		return err
+	}
+	if err := f.SaveUserBlobs(uid, blobs, []string{"book", "font"}); err != nil {
+		return err
+	}
+	if err := f.WriteBookCovers(uid, items); err != nil {
+		return err
+	}
+	return f.WriteGoals(uid, items)
+}
+
+func (f *UserFolders) SaveUserItems(uid int64, items []StoredItem, kinds []string) error {
 	if err := f.EnsureUser(uid); err != nil {
 		return err
 	}
@@ -208,7 +225,19 @@ func (f *UserFolders) SaveUser(uid int64, items []StoredItem, changes []SyncChan
 	for _, item := range items {
 		byKind[item.Kind] = append(byKind[item.Kind], item)
 	}
+	wanted := map[string]bool{}
+	for _, kind := range kinds {
+		switch kind {
+		case "bookshelf", "font", "session", "progress", "annotation", "bookmark", "collection", "setting", "tag", "note", "reading_state", "stats_meta", "device":
+			wanted[kind] = true
+		default:
+			return fmt.Errorf("unknown item kind %q", kind)
+		}
+	}
 	for _, kind := range itemKinds {
+		if !wanted[kind] {
+			continue
+		}
 		rows := byKind[kind]
 		if rows == nil {
 			rows = []StoredItem{}
@@ -221,6 +250,13 @@ func (f *UserFolders) SaveUser(uid int64, items []StoredItem, changes []SyncChan
 			return err
 		}
 	}
+	return nil
+}
+
+func (f *UserFolders) WriteUserChanges(uid int64, changes []SyncChange) error {
+	if err := f.EnsureUser(uid); err != nil {
+		return err
+	}
 	var log strings.Builder
 	for _, change := range changes {
 		encoded, err := json.Marshal(change)
@@ -230,10 +266,58 @@ func (f *UserFolders) SaveUser(uid int64, items []StoredItem, changes []SyncChan
 		log.Write(encoded)
 		log.WriteByte('\n')
 	}
-	if err := atomicWrite(filepath.Join(dir, "sync", "changes.ndjson"), []byte(log.String())); err != nil {
+	return atomicWrite(filepath.Join(f.UserDir(uid), "sync", "changes.ndjson"), []byte(log.String()))
+}
+
+func (f *UserFolders) AppendUserChanges(uid int64, changes []SyncChange) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	if err := f.EnsureUser(uid); err != nil {
 		return err
 	}
+	var log strings.Builder
+	for _, change := range changes {
+		encoded, err := json.Marshal(change)
+		if err != nil {
+			return err
+		}
+		log.Write(encoded)
+		log.WriteByte('\n')
+	}
+	path := filepath.Join(f.UserDir(uid), "sync", "changes.ndjson")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(log.String()); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+func (f *UserFolders) SaveUserBlobs(uid int64, blobs []BlobMeta, kinds []string) error {
+	if err := f.EnsureUser(uid); err != nil {
+		return err
+	}
+	dir := f.UserDir(uid)
+	wanted := map[string]bool{}
+	for _, kind := range kinds {
+		if kind == "book" || kind == "font" {
+			wanted[kind] = true
+		} else {
+			return fmt.Errorf("unknown blob kind %q", kind)
+		}
+	}
 	for _, kind := range []string{"book", "font"} {
+		if !wanted[kind] {
+			continue
+		}
 		rows := []BlobMeta{}
 		for _, blob := range blobs {
 			if blob.Kind == kind {
@@ -248,28 +332,46 @@ func (f *UserFolders) SaveUser(uid int64, items []StoredItem, changes []SyncChan
 			return err
 		}
 	}
-	// Human-readable derived views for data types that the app also syncs
-	// inside generic items. The canonical value remains the item file.
+	return nil
+}
+
+func (f *UserFolders) WriteBookCovers(uid int64, items []StoredItem) error {
+	if err := f.EnsureUser(uid); err != nil {
+		return err
+	}
+	dir := f.UserDir(uid)
 	for _, item := range items {
-		if item.Kind == "bookshelf" {
-			var data struct {
-				Cover string `json:"cover"`
-			}
-			if json.Unmarshal(item.Data, &data) == nil && strings.HasPrefix(data.Cover, "data:image/") {
-				if comma := strings.IndexByte(data.Cover, ','); comma > 0 {
-					if raw, err := base64.StdEncoding.DecodeString(data.Cover[comma+1:]); err == nil {
-						_ = atomicWrite(filepath.Join(dir, "covers", item.ID+".jpg"), raw)
-					}
+		if item.Kind != "bookshelf" {
+			continue
+		}
+		var data struct {
+			Cover string `json:"cover"`
+		}
+		if json.Unmarshal(item.Data, &data) == nil && strings.HasPrefix(data.Cover, "data:image/") {
+			if comma := strings.IndexByte(data.Cover, ','); comma > 0 {
+				if raw, err := base64.StdEncoding.DecodeString(data.Cover[comma+1:]); err == nil {
+					_ = atomicWrite(filepath.Join(dir, "covers", item.ID+".jpg"), raw)
 				}
 			}
 		}
-		if item.Kind == "setting" {
-			var data struct {
-				ReadingGoals json.RawMessage `json:"readingGoals"`
-			}
-			if json.Unmarshal(item.Data, &data) == nil && len(data.ReadingGoals) > 0 && string(data.ReadingGoals) != "null" {
-				_ = atomicWrite(filepath.Join(dir, "goals", "goals.json"), data.ReadingGoals)
-			}
+	}
+	return nil
+}
+
+func (f *UserFolders) WriteGoals(uid int64, items []StoredItem) error {
+	if err := f.EnsureUser(uid); err != nil {
+		return err
+	}
+	dir := f.UserDir(uid)
+	for _, item := range items {
+		if item.Kind != "setting" {
+			continue
+		}
+		var data struct {
+			ReadingGoals json.RawMessage `json:"readingGoals"`
+		}
+		if json.Unmarshal(item.Data, &data) == nil && len(data.ReadingGoals) > 0 && string(data.ReadingGoals) != "null" {
+			_ = atomicWrite(filepath.Join(dir, "goals", "goals.json"), data.ReadingGoals)
 		}
 	}
 	return nil

@@ -82,7 +82,7 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db_error", "同步失败")
 		return
 	}
-	if err := s.persistUser(u.ID); err != nil {
+	if err := s.persistUserChanges(u.ID, applied); err != nil {
 		log.Printf("persist user %d after sync failed: %v", u.ID, err)
 		writeErr(w, http.StatusInternalServerError, "io_error", "保存用户数据失败")
 		return

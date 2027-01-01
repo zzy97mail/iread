@@ -288,6 +288,7 @@ func (s *Store) setItemsTx(userID int64, changes []SyncChange) (applied []SyncCh
 			userID, c.Kind, c.ID, c.HLC, c.Deleted, data, seq, now); err != nil {
 			return nil, nil, nil, err
 		}
+		c.Seq = seq
 		seqs[c.Kind+":"+c.ID] = seq
 		applied = append(applied, c)
 	}

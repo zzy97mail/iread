@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -123,6 +124,62 @@ func (s *Store) exportUserContent(uid int64) ([]StoredItem, []SyncChange, []Blob
 	return items, changes, blobs, rows.Err()
 }
 
+func (s *Store) exportItemsByKinds(uid int64, kinds []string) ([]StoredItem, error) {
+	items := []StoredItem{}
+	if len(kinds) == 0 {
+		return items, nil
+	}
+	placeholders := make([]string, len(kinds))
+	args := make([]any, 0, len(kinds)+1)
+	args = append(args, uid)
+	for i, kind := range kinds {
+		placeholders[i] = "?"
+		args = append(args, kind)
+	}
+	rows, err := s.data.Query(`SELECT kind,id,hlc,deleted,data,server_seq,updated_at FROM items WHERE user_id=? AND kind IN (`+strings.Join(placeholders, ",")+`) ORDER BY kind,id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item StoredItem
+		var data string
+		if err := rows.Scan(&item.Kind, &item.ID, &item.HLC, &item.Deleted, &data, &item.ServerSeq, &item.UpdatedAt); err != nil {
+			return nil, err
+		}
+		item.Data = json.RawMessage(data)
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) exportBlobsByKinds(uid int64, kinds []string) ([]BlobMeta, error) {
+	blobs := []BlobMeta{}
+	if len(kinds) == 0 {
+		return blobs, nil
+	}
+	placeholders := make([]string, len(kinds))
+	args := make([]any, 0, len(kinds)+1)
+	args = append(args, uid)
+	for i, kind := range kinds {
+		placeholders[i] = "?"
+		args = append(args, kind)
+	}
+	rows, err := s.data.Query(`SELECT id,name,kind,sha256,size,created_at,backend_id FROM blobs WHERE user_id=? AND kind IN (`+strings.Join(placeholders, ",")+`) ORDER BY created_at,id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var blob BlobMeta
+		if err := rows.Scan(&blob.ID, &blob.Name, &blob.Kind, &blob.Sha256, &blob.Size, &blob.CreatedAt, &blob.BackendID); err != nil {
+			return nil, err
+		}
+		blobs = append(blobs, blob)
+	}
+	return blobs, rows.Err()
+}
+
 func (s *Server) userContentLock(uid int64) *sync.Mutex {
 	return &s.contentLocks[uint64(uid)%uint64(len(s.contentLocks))]
 }
@@ -178,6 +235,51 @@ func (s *Server) persistUser(uid int64) error {
 		return err
 	}
 	return s.files.SaveUser(uid, items, changes, blobs)
+}
+
+func storedItemsFromChanges(changes []SyncChange) []StoredItem {
+	items := make([]StoredItem, 0, len(changes))
+	for _, change := range changes {
+		items = append(items, StoredItem{Kind: change.Kind, ID: change.ID, HLC: change.HLC, Deleted: change.Deleted, Data: change.Data, ServerSeq: change.Seq, UpdatedAt: change.UpdatedAt})
+	}
+	return items
+}
+
+func (s *Server) persistUserChanges(uid int64, applied []SyncChange) error {
+	if len(applied) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	kinds := make([]string, 0, len(applied))
+	for _, change := range applied {
+		if !seen[change.Kind] {
+			seen[change.Kind] = true
+			kinds = append(kinds, change.Kind)
+		}
+	}
+	items, err := s.store.exportItemsByKinds(uid, kinds)
+	if err != nil {
+		return err
+	}
+	if err := s.files.SaveUserItems(uid, items, kinds); err != nil {
+		return err
+	}
+	if err := s.files.AppendUserChanges(uid, applied); err != nil {
+		return err
+	}
+	changedItems := storedItemsFromChanges(applied)
+	if err := s.files.WriteBookCovers(uid, changedItems); err != nil {
+		return err
+	}
+	return s.files.WriteGoals(uid, changedItems)
+}
+
+func (s *Server) persistUserBlobs(uid int64, kinds []string) error {
+	blobs, err := s.store.exportBlobsByKinds(uid, kinds)
+	if err != nil {
+		return err
+	}
+	return s.files.SaveUserBlobs(uid, blobs, kinds)
 }
 
 func (s *Server) persistAllUsers() error {

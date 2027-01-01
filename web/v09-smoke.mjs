@@ -70,6 +70,7 @@ try {
   await page.getByRole('button', { name: '我的', exact: true }).click();
   await page.getByRole('button', { name: '字体管理' }).click();
   await page.getByRole('heading', { name: '字体管理' }).waitFor();
+  await page.getByText('单个文件不超过 30MB', { exact: false }).waitFor();
   const fontPath = process.env.IREAD_TEST_FONT || (process.platform === 'win32'
     ? 'C:/Windows/Fonts/arial.ttf'
     : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');

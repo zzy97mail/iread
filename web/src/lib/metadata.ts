@@ -25,7 +25,7 @@ async function loadFoliate(): Promise<{ makeBook: (file: Blob) => Promise<AnyBoo
 export async function shrinkCover(blob: Blob): Promise<string | undefined> {
   try {
     const bitmap = await createImageBitmap(blob);
-    const maxW = 400;
+    const maxW = 280;
     const scale = Math.min(1, maxW / Math.max(1, bitmap.width));
     const w = Math.max(1, Math.round(bitmap.width * scale));
     const h = Math.max(1, Math.round(bitmap.height * scale));
@@ -39,7 +39,7 @@ export async function shrinkCover(blob: Blob): Promise<string | undefined> {
     }
     ctx.drawImage(bitmap, 0, 0, w, h);
     bitmap.close?.();
-    let quality = 0.82;
+    let quality = 0.8;
     let url = canvas.toDataURL('image/jpeg', quality);
     while (url.length > 140000 && quality > 0.44) {
       quality -= 0.12;

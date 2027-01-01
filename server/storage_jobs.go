@@ -287,7 +287,7 @@ func (s *Server) runMigrationJob(job *StorageJob) {
 		}
 		lock := s.userContentLock(uid)
 		lock.Lock()
-		persistErr := s.persistUser(uid)
+		persistErr := s.persistUserBlobs(uid, []string{kind})
 		lock.Unlock()
 		if persistErr != nil {
 			s.failStorageJob(current, "保存用户数据失败")
