@@ -56,6 +56,7 @@ try {
   await about.waitFor();
   await about.getByText('当前版本').waitFor();
   await about.getByText(`v${appVersion}`, { exact: true }).waitFor();
+  assert.equal(await about.locator('.about-mark img').getAttribute('src'), '/icon.svg');
   await about.getByRole('button', { name: '检查更新' }).click();
   await about.getByText(/当前已是最新版本|发现新版本|检查更新失败/).waitFor();
   await button(about, '关闭').click();

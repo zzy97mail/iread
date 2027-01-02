@@ -22,6 +22,16 @@ let checkInFlight: Promise<UpdateState> | null = null;
 let hadController = supported && !!navigator.serviceWorker.controller;
 let watcherInstalled = false;
 
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      value => { window.clearTimeout(timer); resolve(value); },
+      error => { window.clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
 function emit() {
   for (const listener of listeners) listener();
 }
@@ -89,13 +99,18 @@ function installWatcher() {
 
 export function registerUpdateWorker() {
   if (!supported || registrationPromise) return;
-  registrationPromise = navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
+  registrationPromise = withTimeout(
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }),
+    10000,
+    '更新服务注册超时',
+  ).then(reg => {
     attachRegistration(reg);
     installWatcher();
     return reg;
   }).catch(error => {
     console.warn('离线缓存不可用', error);
     setState({ error: '无法连接更新服务，请稍后再试' });
+    registrationPromise = null;
     return null;
   });
 }
@@ -108,28 +123,13 @@ async function getRegistration() {
   return null;
 }
 
-async function waitForInstall(worker: ServiceWorker | null) {
-  if (!worker || ['installed', 'redundant', 'activated'].includes(worker.state)) return;
-  await new Promise<void>(resolve => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      worker.removeEventListener('statechange', onChange);
-      window.clearTimeout(timer);
-      resolve();
-    };
-    const onChange = () => {
-      if (['installed', 'redundant', 'activated'].includes(worker.state)) finish();
-    };
-    const timer = window.setTimeout(finish, 8000);
-    worker.addEventListener('statechange', onChange);
-  });
-}
-
 export async function checkForUpdate(silent = false): Promise<UpdateState> {
   if (!supported) {
     if (!silent) setState({ error: '当前环境不支持自动检查更新' });
+    return state;
+  }
+  if (!navigator.onLine) {
+    if (!silent) setState({ checking: false, error: '当前离线，无法检查更新' });
     return state;
   }
   if (checkInFlight) {
@@ -139,10 +139,11 @@ export async function checkForUpdate(silent = false): Promise<UpdateState> {
   setState({ checking: true, error: '' });
   checkInFlight = (async () => {
     try {
-      const reg = await getRegistration();
+      const reg = await withTimeout(getRegistration(), 10000, '更新服务不可用');
       if (!reg) throw new Error('registration unavailable');
-      await reg.update();
-      await waitForInstall(reg.installing);
+      attachRegistration(reg);
+      await withTimeout(reg.update(), 8000, '检查更新超时');
+      if (reg.installing) trackWorker(reg.installing);
       const available = !!reg.waiting && !!navigator.serviceWorker.controller;
       setState({ checking: false, available, lastChecked: Date.now(), error: '' });
     } catch {

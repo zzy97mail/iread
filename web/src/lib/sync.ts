@@ -1,5 +1,5 @@
 import { db } from './db';
-import { ApiError, getToken, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, type SyncChange } from './api';
+import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, type SyncChange } from './api';
 import { getDeviceId, nextHlc, seedHlc, sha256Hex } from './util';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReadingSession, ReaderSettings } from '../types';
 import { SETTINGS_META_KEY, getSettings } from './db';
@@ -419,6 +419,10 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
   emit({ running: true, lastError: null, unauthorized: false });
   let pulled = 0, pushed = 0, rejectedCount = 0;
   try {
+    if (!navigator.onLine) throw new ApiError(0, 'network', '当前离线，联网后再同步');
+    // Fail fast while the server is restarting instead of waiting through every
+    // sync endpoint's normal timeout.
+    if (!await pingServer(3000)) throw new ApiError(0, 'network', '无法连接服务器，请检查网络或服务器地址');
     await pruneConflictRecords().catch(() => undefined);
     const failures = await syncFiles();
     // push in batches

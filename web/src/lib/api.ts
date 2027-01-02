@@ -102,6 +102,16 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return (await res.json()) as T;
 }
 
+/** Lightweight server probe used before starting a possibly long sync. */
+export async function pingServer(timeoutMs = 3000): Promise<boolean> {
+  try {
+    const res = await fetch('/api/health', { signal: AbortSignal.timeout(timeoutMs), cache: 'no-store' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function detectPlatform(): string {
   return /Android/i.test(navigator.userAgent) ? 'android' : /Linux/i.test(navigator.userAgent) ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : 'web';
 }
@@ -219,15 +229,55 @@ export function listBlobs() {
   return request<{ blobs: BlobMeta[]; used: number; quota: number }>('/blobs');
 }
 
-export async function uploadBlob(file: Blob, name: string, kind: 'book' | 'font' = 'book'): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
+export function uploadBlob(file: Blob, name: string, kind: 'book' | 'font' = 'book'): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
   const token = getToken();
-  const res = await fetch(`/api/blobs?name=${encodeURIComponent(name)}&kind=${kind}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-Device-Id': getDeviceId() },
-    body: file,
+  const idleTimeout = 30_000;
+  const responseTimeout = 5 * 60_000;
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let timer: number | undefined;
+    let settled = false;
+    const clear = () => { if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; } };
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clear();
+      fn();
+    };
+    const arm = (ms: number, message: string) => {
+      clear();
+      timer = window.setTimeout(() => {
+        xhr.abort();
+        finish(() => reject(new ApiError(0, 'timeout', message)));
+      }, ms);
+    };
+    xhr.open('POST', `/api/blobs?name=${encodeURIComponent(name)}&kind=${kind}`);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Device-Id', getDeviceId());
+    xhr.upload.onprogress = () => { if (!settled) arm(idleTimeout, '上传超时，请检查网络后重试'); };
+    xhr.upload.onload = () => { if (!settled) arm(responseTimeout, '服务器处理上传超时，请稍后重试'); };
+    xhr.onload = () => {
+      if (settled) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try { finish(() => resolve(JSON.parse(xhr.responseText))); }
+        catch { finish(() => reject(new ApiError(xhr.status, 'error', '服务器返回了无法解析的内容'))); }
+        return;
+      }
+      let code = 'error';
+      let message = `请求失败 (${xhr.status})`;
+      try {
+        const data = JSON.parse(xhr.responseText);
+        code = data.error || code;
+        message = data.message || message;
+      } catch { /* keep the generic error */ }
+      finish(() => reject(new ApiError(xhr.status, code, message)));
+    };
+    xhr.onerror = () => finish(() => reject(new ApiError(0, 'network', '无法连接服务器，请检查网络或服务器地址')));
+    xhr.onabort = () => finish(() => reject(new ApiError(0, 'timeout', '上传超时，请检查网络后重试')));
+    arm(idleTimeout, '上传超时，请检查网络后重试');
+    xhr.send(file);
   });
-  if (!res.ok) throw await parseError(res);
-  return res.json();
 }
 
 export function deleteBlob(id: string) {
@@ -238,6 +288,7 @@ export async function downloadBlob(id: string): Promise<Blob> {
   const token = getToken();
   const res = await fetch(`/api/blobs/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+    signal: AbortSignal.timeout(120000),
   });
   if (!res.ok) throw await parseError(res);
   return res.blob();

@@ -7,7 +7,7 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
   const checked = update.lastChecked ? new Date(update.lastChecked).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '';
   return <Sheet title="关于 iRead" onClose={onClose}>
     <section className="about-intro">
-      <div className="about-mark" aria-hidden="true">i<span>R</span></div>
+      <div className="about-mark" aria-hidden="true"><img src="/icon.svg" alt="" /></div>
       <div>
         <h3>iRead</h3>
         <p>自托管的个人阅读器。书籍、阅读记录、笔记和设置保存在你自己的服务器与设备中，支持多设备同步、离线阅读和浏览器本地备份。</p>
