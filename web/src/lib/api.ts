@@ -229,7 +229,34 @@ export function listBlobs() {
   return request<{ blobs: BlobMeta[]; used: number; quota: number }>('/blobs');
 }
 
-export function uploadBlob(file: Blob, name: string, kind: 'book' | 'font' = 'book'): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
+export interface UploadSession {
+  uploadId: string;
+  received: number;
+  chunkSize: number;
+  expiresAt: number;
+  kind?: string;
+  name?: string;
+  size?: number;
+  sha256?: string;
+  status?: string;
+  reservedBytes?: number;
+}
+
+export interface UploadBlobOptions {
+  sha256?: string;
+  signal?: AbortSignal;
+  onProgress?: (loaded: number, total: number) => void;
+  onSession?: (uploadId: string) => void;
+}
+
+function mergeSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeout;
+  const any = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  return any ? any([signal, timeout]) : signal;
+}
+
+function uploadBlobLegacy(file: Blob, name: string, kind: 'book' | 'font'): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
   const token = getToken();
   const idleTimeout = 30_000;
   const responseTimeout = 5 * 60_000;
@@ -278,6 +305,156 @@ export function uploadBlob(file: Blob, name: string, kind: 'book' | 'font' = 'bo
     arm(idleTimeout, '上传超时，请检查网络后重试');
     xhr.send(file);
   });
+}
+
+function putUploadChunk(
+  uploadId: string, offset: number, chunk: Blob, onChunkProgress?: (loaded: number) => void, signal?: AbortSignal,
+): Promise<{ received: number }> {
+  const token = getToken();
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let timer: number | undefined;
+    let settled = false;
+    const clear = () => { if (timer !== undefined) { window.clearTimeout(timer); timer = undefined; } };
+    const cleanup = () => {
+      clear();
+      signal?.removeEventListener('abort', abort);
+    };
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+    const abort = () => {
+      xhr.abort();
+      finish(() => reject(new DOMException('上传已取消', 'AbortError')));
+    };
+    const arm = (ms: number, message: string) => {
+      clear();
+      timer = window.setTimeout(() => {
+        xhr.abort();
+        finish(() => reject(new ApiError(0, 'timeout', message)));
+      }, ms);
+    };
+    if (signal?.aborted) {
+      reject(new DOMException('上传已取消', 'AbortError'));
+      return;
+    }
+    xhr.open('PUT', `/api/uploads/${encodeURIComponent(uploadId)}?offset=${offset}`);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Device-Id', getDeviceId());
+    xhr.upload.onprogress = event => {
+      if (settled) return;
+      arm(30_000, '上传分块超时，请检查网络后重试');
+      onChunkProgress?.(event.loaded);
+    };
+    xhr.upload.onload = () => { if (!settled) arm(5 * 60_000, '服务器处理分块超时，请稍后重试'); };
+    xhr.onload = () => {
+      if (settled) return;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const data = JSON.parse(xhr.responseText) as { received: number };
+          finish(() => resolve({ received: data.received }));
+        } catch {
+          finish(() => reject(new ApiError(xhr.status, 'error', '服务器返回了无法解析的内容')));
+        }
+        return;
+      }
+      let code = 'error';
+      let message = `请求失败 (${xhr.status})`;
+      try {
+        const data = JSON.parse(xhr.responseText);
+        code = data.error || code;
+        message = data.message || message;
+      } catch { /* keep the generic error */ }
+      finish(() => reject(new ApiError(xhr.status, code, message)));
+    };
+    xhr.onerror = () => finish(() => reject(new ApiError(0, 'network', '无法连接服务器，请检查网络或服务器地址')));
+    xhr.onabort = () => finish(() => reject(new ApiError(0, 'timeout', '上传分块超时，请检查网络后重试')));
+    signal?.addEventListener('abort', abort, { once: true });
+    arm(30_000, '上传分块超时，请检查网络后重试');
+    xhr.send(chunk);
+  });
+}
+
+async function uploadBlobSession(
+  file: Blob, name: string, kind: 'book' | 'font', options: UploadBlobOptions & { sha256: string },
+): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
+  const total = file.size;
+  const requestBody = { kind, name, size: total, sha256: options.sha256.toLowerCase() };
+  let created: UploadSession & { blob?: BlobMeta; duplicate?: boolean };
+  try {
+    created = await request<UploadSession & { blob?: BlobMeta; duplicate?: boolean }>('/uploads', {
+      method: 'POST', body: JSON.stringify(requestBody), signal: mergeSignal(options.signal, 30_000),
+    });
+  } catch (error) {
+    // Keep compatibility with older servers until all devices are upgraded.
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return uploadBlobLegacy(file, name, kind);
+    throw error;
+  }
+  if (created.blob) return { blob: created.blob, duplicate: true };
+  let uploadId = created.uploadId;
+  let received = created.received ?? 0;
+  let chunkSize = created.chunkSize || 4 * 1024 * 1024;
+  let attempts = 0;
+  options.onSession?.(uploadId);
+  options.onProgress?.(received, total);
+  for (;;) {
+    try {
+      while (received < total) {
+        const end = Math.min(total, received + chunkSize);
+        const chunk = file.slice(received, end);
+        const chunkOffset = received;
+        const result = await putUploadChunk(
+          uploadId, chunkOffset, chunk,
+          loaded => options.onProgress?.(Math.min(total, chunkOffset + loaded), total),
+          options.signal,
+        );
+        received = result.received;
+        options.onProgress?.(received, total);
+      }
+      return await request<{ blob: BlobMeta; duplicate?: boolean }>(`/uploads/${encodeURIComponent(uploadId)}/complete`, {
+        method: 'POST', signal: mergeSignal(options.signal, 5 * 60_000),
+      });
+    } catch (error) {
+      if (options.signal?.aborted) throw new DOMException('上传已取消', 'AbortError');
+      if (error instanceof ApiError && (error.status === 409 || error.status === 410) && attempts < 2) {
+        attempts++;
+        const current = await request<{ upload: UploadSession }>(`/uploads/${encodeURIComponent(uploadId)}`, {
+          signal: mergeSignal(options.signal, 30_000),
+        }).catch(() => null);
+        if (current?.upload?.status === 'open') {
+          uploadId = current.upload.uploadId;
+          received = current.upload.received;
+          chunkSize = current.upload.chunkSize || chunkSize;
+          continue;
+        }
+        const fresh = await request<UploadSession & { blob?: BlobMeta; duplicate?: boolean }>('/uploads', {
+          method: 'POST', body: JSON.stringify(requestBody), signal: mergeSignal(options.signal, 30_000),
+        });
+        if (fresh.blob) return { blob: fresh.blob, duplicate: true };
+        uploadId = fresh.uploadId;
+        received = fresh.received ?? 0;
+        chunkSize = fresh.chunkSize || chunkSize;
+        options.onSession?.(uploadId);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+export function uploadBlob(
+  file: Blob, name: string, kind: 'book' | 'font' = 'book', options: UploadBlobOptions = {},
+): Promise<{ blob: BlobMeta; duplicate?: boolean }> {
+  if (options.sha256) return uploadBlobSession(file, name, kind, options as UploadBlobOptions & { sha256: string });
+  return uploadBlobLegacy(file, name, kind);
+}
+
+export function deleteUpload(id: string) {
+  return request<{ ok: boolean }>(`/uploads/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function deleteBlob(id: string) {
@@ -379,6 +556,50 @@ export function adminStorageJobAction(id: string, action: 'pause' | 'resume' | '
 export interface BackupInfo {
   filename: string; size: number; createdAt: number;
 }
+export interface BackupPolicy {
+  enabled: boolean;
+  frequency: 'daily' | 'weekly';
+  time: string;
+  weekday: number;
+  timezone: string;
+  retainCount: number;
+  retainDays: number;
+  maxBytes: number;
+  offsiteBackendId: string;
+  offsitePrefix: string;
+  verifyAfterCopy: boolean;
+  lastRunAt?: number;
+  lastSuccessAt?: number;
+  nextRunAt?: number;
+  lastError?: string;
+  lastJobId?: string;
+}
+export function adminBackupPolicy() {
+  return request<{ policy: BackupPolicy; retentionPreview: string[]; instanceId: string }>('/admin/backup-policy');
+}
+export function adminSaveBackupPolicy(policy: BackupPolicy) {
+  return request<{ policy: BackupPolicy }>('/admin/backup-policy', { method: 'PUT', body: JSON.stringify(policy) });
+}
+export function adminOffsiteBackups() {
+  return request<{ configured: boolean; backendId?: string; prefix?: string; backups: BackupInfo[] }>('/admin/backups/offsite');
+}
+export async function adminDownloadOffsiteBackup(filename: string): Promise<Blob> {
+  const token = getToken();
+  const res = await fetch(`/api/admin/backups/offsite/${encodeURIComponent(filename)}`, {
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.blob();
+}
+export async function adminRestoreOffsiteBackup(filename: string) {
+  const token = getToken();
+  const res = await fetch(`/api/admin/backups/offsite/${encodeURIComponent(filename)}/restore`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId(), 'X-Device-Platform': detectPlatform(), 'X-Device-Name': detectDeviceName() },
+  });
+  if (!res.ok) throw await parseError(res);
+  return res.json() as Promise<{ ok: boolean; users: number; blobs: number; bytes: number; userDir: string; preRestore: string; syncBase: number }>;
+}
 export function adminBackups() { return request<{ backups: BackupInfo[]; busy: boolean; restoring: boolean }>('/admin/backups'); }
 export function adminStartBackup() {
   return request<{ job: StorageJob }>('/admin/backups', { method: 'POST' });
@@ -432,6 +653,9 @@ export interface MyStorage {
   cacheLimitBytes: number;
   backupBytes: number;
   tempBytes: number;
+  uploadCount?: number;
+  uploadReservedBytes?: number;
+  uploadTempBytes?: number;
   backend: string;
   backendName: string;
   jobs: StorageJob[];

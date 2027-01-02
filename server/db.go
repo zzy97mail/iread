@@ -155,6 +155,27 @@ CREATE TABLE IF NOT EXISTS storage_jobs (
   updated_at INTEGER NOT NULL,
   finished_at INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS upload_sessions (
+  id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL DEFAULT '',
+  received INTEGER NOT NULL DEFAULT 0,
+  chunk_size INTEGER NOT NULL,
+  backend_id TEXT NOT NULL DEFAULT '',
+  temp_path TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  reserved_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  last_error TEXT NOT NULL DEFAULT '',
+  completed_blob_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_upload_sessions_user_status ON upload_sessions(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_upload_sessions_resume ON upload_sessions(user_id, kind, sha256, size, status);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err

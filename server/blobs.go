@@ -175,7 +175,7 @@ func (s *Server) handleBlobUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"duplicate": true, "blob": s.blobMeta(existingID)})
 		return
 	}
-	if n > quota-s.store.userUsedBytes(u.ID) {
+	if n > quota-s.store.userUsedBytes(u.ID)-s.store.uploadReservedBytes(u.ID, "") {
 		writeErr(w, http.StatusInsufficientStorage, "quota_exceeded", "容量配额不足")
 		return
 	}
@@ -325,6 +325,7 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 			kind = row.Kind
 		}
 		cacheBytes, cacheFiles := s.cacheSize()
+		uploadCount, uploadReserved, uploadTempBytes := s.uploadStorageStats(0)
 		var quotaTotal, logicalUsed, userFilesBytes, backupBytes int64
 		_ = s.store.db.QueryRow(`SELECT COALESCE(SUM(quota_bytes),0) FROM users`).Scan(&quotaTotal)
 		_ = s.store.data.QueryRow(`SELECT COALESCE(SUM(size),0) FROM blobs`).Scan(&logicalUsed)
@@ -353,6 +354,7 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 			"usersRoot":  s.files.Root(),
 			"cacheBytes": cacheBytes, "cacheFiles": cacheFiles, "cacheLimitBytes": s.cfg.BlobCacheBytes,
 			"quotaTotal": quotaTotal, "logicalUsed": logicalUsed, "userFilesBytes": userFilesBytes, "backupBytes": backupBytes,
+			"uploadCount": uploadCount, "uploadReservedBytes": uploadReserved, "uploadTempBytes": uploadTempBytes,
 			"webdav": map[string]any{"url": cfg.WebDAVURL, "prefix": cfg.WebDAVPrefix, "user": cfg.WebDAVUser},
 			"s3":     map[string]any{"endpoint": cfg.S3Endpoint, "bucket": cfg.S3Bucket, "region": cfg.S3Region, "useSSL": cfg.S3UseSSL},
 		})

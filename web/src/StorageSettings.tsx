@@ -117,6 +117,7 @@ export function StorageSettings({ isAdmin, notify }: { isAdmin: boolean; notify:
       <div className="setting-item"><div className="setting-label"><span>导出服务端数据</span><small>包含本账号的用户文件和所有书籍/字体正文；导出期间本账号同步和上传会短暂暂停</small></div><button type="button" disabled={exporting || data.busy} onClick={() => void exportAccount()}>{exporting ? '导出中…' : '导出账号数据'}</button></div>
       <div className="setting-item"><div className="setting-label"><span>服务器缓存</span><small>{formatBytes(data.cacheBytes)} / {data.cacheLimitBytes > 0 ? formatBytes(data.cacheLimitBytes) : '已禁用'}</small></div><button type="button" disabled={cleaning || data.busy || data.cacheBytes === 0} onClick={() => void clearCache()}>{cleaning ? '清理中…' : '清理我的缓存'}</button></div>
       <div className="setting-item"><div className="setting-label"><span>服务器临时文件</span><small>上传、下载和恢复的临时空间</small></div><strong>{formatBytes(data.tempBytes)}</strong></div>
+      <div className="setting-item"><div className="setting-label"><span>活跃上传</span><small>{Number(data.uploadCount ?? 0)} 个会话 · 预留 {formatBytes(Number(data.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(data.uploadTempBytes ?? 0))}</small></div><strong>{Number(data.uploadCount ?? 0)}</strong></div>
       <div className="setting-item"><div className="setting-label"><span>服务器备份</span><small>管理员创建的实例在线备份（全局）</small></div><strong>{formatBytes(data.backupBytes)}</strong></div>
       {data.busy && <p className="muted font-hint">存储迁移或在线备份进行中：可以阅读和下载，上传、删除和同步写入会暂时暂停。</p>}
     </div>

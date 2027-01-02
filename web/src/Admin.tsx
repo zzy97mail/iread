@@ -308,6 +308,123 @@ function backendSummary(backend: api.StorageBackend): string {
   return `${backend.config.s3Endpoint || '未设置 endpoint'} · ${backend.config.s3Bucket || '未设置 bucket'}`;
 }
 
+function AutoBackupPanel({ backends }: { backends: api.StorageBackend[] }) {
+  const [policy, setPolicy] = useState<api.BackupPolicy | null>(null);
+  const [preview, setPreview] = useState<string[]>([]);
+  const [offsite, setOffsite] = useState<api.BackupInfo[]>([]);
+  const [offsiteConfigured, setOffsiteConfigured] = useState(false);
+  const [maxGB, setMaxGB] = useState('0');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [policyData, offsiteData] = await Promise.all([
+        api.adminBackupPolicy(),
+        api.adminOffsiteBackups().catch(() => ({ configured: false, backups: [] as api.BackupInfo[] })),
+      ]);
+      setPolicy(policyData.policy);
+      setPreview(policyData.retentionPreview);
+      setMaxGB(String(policyData.policy.maxBytes > 0 ? +(policyData.policy.maxBytes / GB).toFixed(2) : 0));
+      setOffsite(offsiteData.backups);
+      setOffsiteConfigured(offsiteData.configured);
+      setError('');
+    } catch (err) { setError(message(err)); }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function save() {
+    if (!policy || busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const next = await api.adminSaveBackupPolicy({ ...policy, maxBytes: Math.max(0, Math.round(Number(maxGB) * GB)) });
+      setPolicy(next.policy);
+      setNotice('自动备份策略已保存');
+      await load();
+    } catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function download(filename: string) {
+    try {
+      const blob = await api.adminDownloadOffsiteBackup(filename);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) { setError(message(err)); }
+  }
+
+  async function restore(filename: string) {
+    if (!await confirmDialog({
+      title: '从异地副本恢复',
+      message: `将从异地副本 ${filename} 恢复整个实例。恢复期间所有用户操作会暂停，账号库和用户目录会被替换，完成后需要重新登录。`,
+      confirmText: '开始恢复', danger: true,
+    })) return;
+    setBusy(true); setError(''); setNotice('正在恢复，请保持页面打开…');
+    try {
+      await api.adminRestoreOffsiteBackup(filename);
+      setNotice('恢复完成，正在重新载入…');
+      window.setTimeout(() => window.location.reload(), 800);
+    } catch (err) { setError(message(err)); setBusy(false); }
+  }
+
+  if (!policy) return <section className="admin-storage-backups admin-auto-backup"><h2>自动备份</h2>{error ? <p className="error-text" role="alert">{error}</p> : <p className="muted">正在读取备份策略…</p>}</section>;
+  const weekly = policy.frequency === 'weekly';
+  return <section className="admin-storage-backups admin-auto-backup">
+    <div className="admin-line"><h2>自动备份</h2><span className="muted">默认关闭</span></div>
+    <p className="muted">定时备份使用现有实例 v1 快照；开启后备份期间上传、删除和同步写入会暂停。保留策略只清理自动生成的备份。</p>
+    {error && <p className="error-text" role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="admin-storage-form">
+      <fieldset disabled={busy}>
+        <label className="admin-check"><input type="checkbox" checked={policy.enabled} onChange={event => setPolicy({ ...policy, enabled: event.target.checked })} /> 启用定时备份</label>
+        <div className="admin-actions admin-backup-fields">
+          <label>频率<select aria-label="备份频率" value={policy.frequency} onChange={event => setPolicy({ ...policy, frequency: event.target.value as 'daily' | 'weekly' })}><option value="daily">每天</option><option value="weekly">每周</option></select></label>
+          <label>时间<input aria-label="备份时间" type="time" value={policy.time} onChange={event => setPolicy({ ...policy, time: event.target.value })} /></label>
+          {weekly && <label>星期<select aria-label="备份星期" value={policy.weekday} onChange={event => setPolicy({ ...policy, weekday: Number(event.target.value) })}>{['周一','周二','周三','周四','周五','周六','周日'].map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select></label>}
+          <label>时区<input aria-label="备份时区" value={policy.timezone} onChange={event => setPolicy({ ...policy, timezone: event.target.value })} placeholder="Asia/Shanghai" /></label>
+        </div>
+        <div className="admin-actions admin-backup-fields">
+          <label>保留数量<input aria-label="保留数量" type="number" min="0" value={policy.retainCount} onChange={event => setPolicy({ ...policy, retainCount: Number(event.target.value) })} /></label>
+          <label>保留天数<input aria-label="保留天数" type="number" min="0" value={policy.retainDays} onChange={event => setPolicy({ ...policy, retainDays: Number(event.target.value) })} /></label>
+          <label>总大小（GB）<input aria-label="保留总大小" type="number" min="0" step="0.1" value={maxGB} onChange={event => setMaxGB(event.target.value)} /></label>
+        </div>
+        <div className="admin-actions admin-backup-fields">
+          <label>异地存储后端<select aria-label="异地存储后端" value={policy.offsiteBackendId} onChange={event => setPolicy({ ...policy, offsiteBackendId: event.target.value })}>
+            <option value="">不使用异地副本</option>
+            {backends.map(backend => <option key={backend.id} value={backend.id}>{backend.name} · {backend.kind.toUpperCase()}</option>)}
+          </select></label>
+          <label>异地前缀<input aria-label="异地前缀" value={policy.offsitePrefix} onChange={event => setPolicy({ ...policy, offsitePrefix: event.target.value })} placeholder="留空使用 iread-backups" /></label>
+          <label className="admin-check"><input type="checkbox" checked={policy.verifyAfterCopy} onChange={event => setPolicy({ ...policy, verifyAfterCopy: event.target.checked })} /> 复制后校验</label>
+        </div>
+        <div className="admin-actions"><button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存自动备份策略'}</button></div>
+      </fieldset>
+    </div>
+    <div className="admin-line"><strong>下次运行</strong><span>{policy.nextRunAt ? formatDate(policy.nextRunAt) : '—'}</span></div>
+    <div className="admin-line"><strong>上次成功</strong><span>{policy.lastSuccessAt ? formatDate(policy.lastSuccessAt) : '—'}</span></div>
+    {policy.lastError && <p className="error-text" role="alert">最近错误：{policy.lastError}</p>}
+    {preview.length > 0 && <details><summary>保留预览（将删除 {preview.length} 个自动备份）</summary><ul>{preview.map(name => <li key={name}>{name}</li>)}</ul></details>}
+    <div className="admin-line"><h2>异地副本</h2><button type="button" disabled={busy} onClick={() => void load()}>刷新</button></div>
+    {!policy.offsiteBackendId ? <p className="muted">未配置异地副本。选择上方存储后端并保存后可查看。</p> : !offsiteConfigured ? <p className="muted">尚未配置异地副本。</p> : offsite.length === 0 ? <p className="muted">还没有异地副本。</p> : <ul className="admin-list">
+      {offsite.map(backup => <li key={backup.filename}>
+        <div className="admin-line"><strong>{backup.filename}</strong><span>{formatBytes(backup.size)}</span></div>
+        <small>{formatDate(backup.createdAt)}</small>
+        <div className="admin-actions">
+          <button type="button" onClick={() => void download(backup.filename)} disabled={busy}>下载</button>
+          <button type="button" onClick={() => void restore(backup.filename)} disabled={busy}>恢复</button>
+        </div>
+      </li>)}
+    </ul>}
+  </section>;
+}
+
 function Storage({ revision }: { revision: number }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStorage>> | null>(null);
   const [error, setError] = useState('');
@@ -607,12 +724,14 @@ function Storage({ revision }: { revision: number }) {
         </li>)}
       </ul>}
     </section>
+    <AutoBackupPanel backends={backends} />
     <ul className="admin-list">
       <li className="admin-line"><strong>当前后端</strong>{String(config.backend)} · {String(config.blobMode)}</li>
       <li className="admin-line"><strong>文件占用</strong>{formatBytes(stats.storageUsed)} · {stats.blobs} 个文件</li>
       <li className="admin-line"><strong>配额逻辑占用</strong>{formatBytes(Number(config.logicalUsed ?? 0))} / {formatBytes(Number(config.quotaTotal ?? 0))}</li>
       <li className="admin-line"><strong>本地用户文件</strong>{formatBytes(Number(config.userFilesBytes ?? 0))}</li>
       <li className="admin-line"><strong>服务器备份占用</strong>{formatBytes(Number(config.backupBytes ?? 0))}</li>
+      <li className="admin-line"><strong>活跃上传</strong><span>{Number(config.uploadCount ?? 0)} 个会话 · 预留 {formatBytes(Number(config.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(config.uploadTempBytes ?? 0))}</span></li>
       <li className="admin-line"><strong>远端下载缓存</strong><span>{formatBytes(Number(config.cacheBytes ?? 0))} / {Number(config.cacheLimitBytes ?? 0) > 0 ? formatBytes(Number(config.cacheLimitBytes)) : '已禁用'} <button onClick={() => void clearServerCache()}>清理缓存</button></span></li>
       <li className="admin-line"><strong>近 14 天上传</strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</li>
       <li className="admin-line"><strong>同步数据</strong>{stats.items} 条 · 含 {stats.annotations} 条标注</li>

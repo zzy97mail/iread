@@ -134,6 +134,14 @@ try {
   await page.getByRole('heading', { name: '在线备份' }).waitFor();
   await page.getByRole('button', { name: '检查完整性' }).waitFor();
   await page.getByText(/服务器本地磁盘 ·/).first().waitFor();
+  await page.getByRole('heading', { name: '自动备份' }).waitFor();
+  await page.getByLabel('启用定时备份').check();
+  await page.getByLabel('备份时区').fill('UTC');
+  await page.getByRole('button', { name: '保存自动备份策略' }).click();
+  await page.getByText('自动备份策略已保存').waitFor();
+  await page.getByLabel('启用定时备份').uncheck();
+  await page.getByRole('button', { name: '保存自动备份策略' }).click();
+  await page.getByText('自动备份策略已保存').waitFor();
   await button(page, '新增后端').click();
   const storageForm = page.getByRole('region', { name: '存储后端配置' });
   await chooseCustomOption(page, '存储类型', '本地磁盘', storageForm);

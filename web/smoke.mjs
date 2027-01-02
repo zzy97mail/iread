@@ -221,11 +221,11 @@ try {
   await second.waitForFunction(() => CSS.highlights.get('iread-lines')?.size === 0);
   await second.getByRole('button', { name: '返回书架' }).click();
 
-  // The server accepts the bytes but the first response never reaches the client.
+  // The server accepts the complete upload but the response never reaches the client.
   const file = '上传重试.txt';
-  const upload = url => url.pathname === '/api/blobs' && url.searchParams.get('name') === file;
+  const completeUpload = url => /^\/api\/uploads\/[^/]+\/complete$/.test(url.pathname);
   let committed;
-  await first.route(upload, async route => {
+  await first.route(completeUpload, async route => {
     const stored = await route.fetch();
     assert.ok(stored.ok());
     committed = (await stored.json()).blob.id;
@@ -243,8 +243,8 @@ try {
   await first.locator('.txt-reader').filter({ hasText: '中文' }).waitFor();
   await revealReader(first);
   await first.getByRole('button', { name: '返回书架' }).click();
-  await first.unroute(upload);
-  const retryResponse = first.waitForResponse(r => upload(new URL(r.url())) && r.ok());
+  await first.unroute(completeUpload);
+  const retryResponse = first.waitForResponse(r => r.url().endsWith('/api/uploads') && r.request().method() === 'POST' && r.ok());
   await first.getByRole('button', { name: '重试同步' }).click();
   const retryResult = await (await retryResponse).json();
   assert.equal(retryResult.duplicate, true);

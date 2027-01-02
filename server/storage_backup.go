@@ -59,6 +59,25 @@ type backupFileInfo struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+func backupTriggerFromJob(job *StorageJob) string {
+	var payload struct {
+		Trigger string `json:"trigger"`
+	}
+	_ = json.Unmarshal([]byte(job.Payload), &payload)
+	if payload.Trigger == "schedule" {
+		return "schedule"
+	}
+	return "manual"
+}
+
+func backupFileFromJob(job *StorageJob) string {
+	var payload struct {
+		File string `json:"file"`
+	}
+	_ = json.Unmarshal([]byte(job.Payload), &payload)
+	return payload.File
+}
+
 func (s *Server) backupDir() string { return filepath.Join(s.cfg.DataDir, "backups") }
 
 func (s *Server) cleanupBackupTemp() {
@@ -196,6 +215,10 @@ func writeTarReader(tw *tar.Writer, name string, size int64, mode int64, at time
 }
 
 func (s *Server) startBackupJob() (*StorageJob, error) {
+	return s.startBackupJobWithTrigger("manual")
+}
+
+func (s *Server) startBackupJobWithTrigger(trigger string) (*StorageJob, error) {
 	if s.restoreActive.Load() {
 		return nil, errors.New("数据恢复进行中")
 	}
@@ -210,8 +233,12 @@ func (s *Server) startBackupJob() (*StorageJob, error) {
 	if err := s.store.data.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM blobs`).Scan(&total, &bytes); err != nil {
 		return nil, err
 	}
+	if trigger != "schedule" {
+		trigger = "manual"
+	}
 	now := time.Now().UnixMilli()
-	job := StorageJob{ID: "job_" + randomHex(10), Kind: "backup_instance", State: "running", SourceID: s.activeBackendID, Total: total, BytesTotal: bytes, CreatedAt: now, UpdatedAt: now}
+	payload, _ := json.Marshal(map[string]any{"trigger": trigger})
+	job := StorageJob{ID: "job_" + randomHex(10), Kind: "backup_instance", State: "running", SourceID: s.activeBackendID, Payload: string(payload), Total: total, BytesTotal: bytes, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.insertStorageJob(job); err != nil {
 		return nil, err
 	}
@@ -222,6 +249,7 @@ func (s *Server) startBackupJob() (*StorageJob, error) {
 }
 
 func (s *Server) runBackupJob(job *StorageJob) {
+	trigger := backupTriggerFromJob(job)
 	root := filepath.Join(s.backupDir(), ".build-"+job.ID)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		s.failStorageJob(job, "无法创建备份临时目录")
@@ -270,7 +298,11 @@ func (s *Server) runBackupJob(job *StorageJob) {
 		return
 	}
 	tmpPath := filepath.Join(s.backupDir(), ".tmp-"+job.ID+".tar.gz")
-	finalName := fmt.Sprintf("iread-instance-%s-%s.tar.gz", time.Now().UTC().Format("20060102-150405"), strings.TrimPrefix(job.ID, "job_")[:8])
+	prefix := "iread-instance"
+	if trigger == "schedule" {
+		prefix = "iread-auto"
+	}
+	finalName := fmt.Sprintf("%s-%s-%s.tar.gz", prefix, time.Now().UTC().Format("20060102-150405"), strings.TrimPrefix(job.ID, "job_")[:8])
 	finalPath := filepath.Join(s.backupDir(), finalName)
 	if err := os.MkdirAll(s.backupDir(), 0o700); err != nil {
 		s.failStorageJob(job, "无法创建备份目录")
@@ -438,7 +470,8 @@ func (s *Server) runBackupJob(job *StorageJob) {
 		current.Done = int64(len(blobs))
 		current.BytesDone = job.BytesTotal
 		current.FinishedAt = time.Now().UnixMilli()
-		current.Payload = `{"file":` + strconv.Quote(finalName) + `}`
+		payload, _ := json.Marshal(map[string]any{"file": finalName, "trigger": trigger})
+		current.Payload = string(payload)
 		_ = s.store.updateStorageJob(*current)
 	}
 	s.clearStorageActivity(job.ID)

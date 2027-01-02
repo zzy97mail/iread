@@ -595,6 +595,13 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusConflict, "in_use", "已有文件使用此存储后端")
 			return
 		}
+		var openSessions int
+		_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM upload_sessions WHERE backend_id=? AND status IN (?,?) AND expires_at>?`,
+			row.ID, uploadSessionStatusOpen, uploadSessionStatusWork, time.Now().UnixMilli()).Scan(&openSessions)
+		if openSessions > 0 {
+			writeErr(w, http.StatusConflict, "in_use", "有上传会话正在使用此存储后端")
+			return
+		}
 		if err := s.store.deleteStorageBackend(row.ID); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "删除存储后端失败")
 			return

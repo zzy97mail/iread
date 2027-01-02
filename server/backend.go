@@ -300,6 +300,38 @@ func (b *s3Backend) Open(ctx context.Context, key string) (io.ReadCloser, error)
 	return obj, nil
 }
 
+// PutMultipart uploads a local temporary file using explicit S3 multipart
+// parts. Every failure aborts the upload so a partially written object is
+// never visible in the bucket.
+func (b *s3Backend) PutMultipart(ctx context.Context, key string, file *os.File, size int64, contentType string) error {
+	core := minio.Core{Client: b.client}
+	opts := minio.PutObjectOptions{ContentType: contentType}
+	uploadID, err := core.NewMultipartUpload(ctx, b.bucket, key, opts)
+	if err != nil {
+		return err
+	}
+	partSize := int64(8 << 20)
+	parts := make([]minio.CompletePart, 0, int((size+partSize-1)/partSize))
+	for offset, partNumber := int64(0), 1; offset < size; offset, partNumber = offset+partSize, partNumber+1 {
+		length := size - offset
+		if length > partSize {
+			length = partSize
+		}
+		reader := io.NewSectionReader(file, offset, length)
+		part, partErr := core.PutObjectPart(ctx, b.bucket, key, uploadID, partNumber, reader, length, minio.PutObjectPartOptions{})
+		if partErr != nil {
+			_ = core.AbortMultipartUpload(ctx, b.bucket, key, uploadID)
+			return partErr
+		}
+		parts = append(parts, minio.CompletePart{PartNumber: part.PartNumber, ETag: part.ETag})
+	}
+	if _, err := core.CompleteMultipartUpload(ctx, b.bucket, key, uploadID, parts, opts); err != nil {
+		_ = core.AbortMultipartUpload(ctx, b.bucket, key, uploadID)
+		return err
+	}
+	return nil
+}
+
 func (b *s3Backend) Delete(ctx context.Context, key string) error {
 	return b.client.RemoveObject(ctx, b.bucket, key, minio.RemoveObjectOptions{})
 }

@@ -5,9 +5,9 @@ import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clear
 import { useReadingClock } from './lib/useReadingClock';
 import { isPlausibleReadingSpeed } from './lib/readingSpeed';
 import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
-import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
+import { cancelUpload, dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, BookChapterIndex, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
-import { countChineseChars, decodeText, formatCount, SUPPORTED_FORMATS } from './lib/util';
+import { countChineseChars, decodeText, formatBytes, formatCount, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
 import { AboutSheet } from './About';
 import { Stats } from './Stats';
@@ -691,7 +691,9 @@ export default function App() {
     setToast(result.lastError ?? (result.running ? '正在同步' : '同步完成'));
   };
   const activeNav = page === 'admin' || page === 'storage' ? 'me' : page === 'settings' ? settingsReturn : page;
-  const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
+  const uploadProgress = syncState.uploading;
+  const uploadPercent = uploadProgress && uploadProgress.total > 0 ? Math.min(100, Math.round(uploadProgress.loaded / uploadProgress.total * 100)) : 0;
+  const syncLabel = guest ? '登录同步' : offline ? '离线 · 等待联网' : uploadProgress ? `上传 ${uploadPercent}%` : syncState.running ? '正在同步…' : syncState.lastError ? '重试同步' : '↻ 同步';
   const shell = <div className={`app-shell theme-${settings.theme}${reading || closingBook ? ' app-shell-under-reader' : ''}`} style={uiStyle} aria-hidden={reading || closingBook ? true : undefined} inert={reading || closingBook ? true : undefined}>
     <header className="app-nav">
       <button type="button" className="brand" onClick={() => goPage('home')} aria-label="iRead 首页">
@@ -714,6 +716,10 @@ export default function App() {
       </div>
     </header>
     <main className="main-area">
+      {!offline && uploadProgress && <div className="upload-progress" role="status" aria-live="polite">
+        <span>正在上传{uploadProgress.kind === 'font' ? `字体 ${uploadProgress.name}` : `《${uploadProgress.name}》`} · {uploadPercent}% · {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}</span>
+        <button type="button" onClick={cancelUpload}>取消上传</button>
+      </div>}
       {!offline && syncState.lastError && <p className="sync-error" role="alert">{syncState.lastError}</p>}
       {page === 'home' && <Home books={books} goals={settings.readingGoals} onOpen={(book, source) => void continueBook(book, source)}
         onShelf={() => goPage('shelf')} onSetup={() => openSettings('home', 'goals')} onYearReport={() => { setStatsReportYear(new Date().getFullYear()); goPage('stats'); }} />}

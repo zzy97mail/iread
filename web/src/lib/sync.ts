@@ -1,11 +1,19 @@
 import { db } from './db';
-import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, type SyncChange } from './api';
+import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, deleteUpload, type SyncChange } from './api';
 import { getDeviceId, nextHlc, seedHlc, sha256Hex } from './util';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReadingSession, ReaderSettings } from '../types';
 import { SETTINGS_META_KEY, getSettings } from './db';
 
 const PULL_CURSOR_KEY = 'sync:cursor';
 const LAST_SYNC_KEY = 'sync:lastAt';
+
+export interface UploadingState {
+  name: string;
+  kind: 'book' | 'font';
+  loaded: number;
+  total: number;
+  uploadId?: string;
+}
 
 export interface SyncState {
   running: boolean;
@@ -15,9 +23,10 @@ export interface SyncState {
   pushed: number;
   rejected: number;
   unauthorized?: boolean;
+  uploading?: UploadingState | null;
 }
 
-let state: SyncState = { running: false, lastSyncedAt: null, lastError: null, pulled: 0, pushed: 0, rejected: 0 };
+let state: SyncState = { running: false, lastSyncedAt: null, lastError: null, pulled: 0, pushed: 0, rejected: 0, uploading: null };
 const listeners = new Set<(s: SyncState) => void>();
 export function subscribeSync(fn: (s: SyncState) => void): () => void {
   listeners.add(fn);
@@ -381,31 +390,74 @@ export async function dismissConflict(conflict: SyncConflict): Promise<void> {
   await db.meta.delete(conflictKey(conflict.kind, conflict.id));
 }
 
-async function syncFiles() {
+let uploadAbort: AbortController | null = null;
+
+/** Stop the current upload. The server session is deleted and the local book/font remains for retry. */
+export function cancelUpload(): void {
+  const uploadId = state.uploading?.uploadId;
+  uploadAbort?.abort();
+  if (uploadId) void deleteUpload(uploadId).catch(() => undefined);
+}
+
+async function syncFiles(signal: AbortSignal) {
   // Upload local books without blobId; download metadata of server-only books is handled in shelf UI.
   const books = await db.books.filter((b) => !b.deleted && !b.blobId).toArray();
   const failures: string[] = [];
   for (const b of books) {
     const f = await db.files.get(b.id);
     if (!f) continue; // no local file to upload
+    const total = f.blob.size || b.size || 0;
+    let uploadId = '';
+    let lastAt = 0;
+    let lastLoaded = -1;
+    const report = (loaded: number) => {
+      const now = Date.now();
+      if (loaded < total && (loaded === lastLoaded || now - lastAt < 200)) return;
+      lastAt = now;
+      lastLoaded = loaded;
+      emit({ uploading: { name: b.title, kind: 'book', loaded, total, uploadId: uploadId || undefined } });
+    };
     try {
-      const res = await uploadBlob(f.blob, f.name, 'book');
+      emit({ uploading: { name: b.title, kind: 'book', loaded: 0, total } });
+      const res = await uploadBlob(f.blob, f.name, 'book', {
+        sha256: b.sha256, signal, onSession: id => { uploadId = id; report(0); }, onProgress: report,
+      });
       await db.books.update(b.id, { blobId: res.blob.id, dirty: true, hlc: nextHlc() });
     } catch (e) {
+      if (signal.aborted) throw new Error('上传已取消');
       if (e instanceof ApiError && e.status === 401) throw e;
       failures.push(`《${b.title}》${e instanceof ApiError ? e.message : '上传失败'}`);
+    } finally {
+      emit({ uploading: null });
     }
   }
   // Upload locally stored font binaries that are not on the server yet.
   const fonts = await db.fonts.filter((f) => !f.deleted && !f.blobId).toArray();
   for (const f of fonts) {
     if (!f.data) continue;
+    const total = f.data.size || f.size || 0;
+    let uploadId = '';
+    let lastAt = 0;
+    let lastLoaded = -1;
+    const report = (loaded: number) => {
+      const now = Date.now();
+      if (loaded < total && (loaded === lastLoaded || now - lastAt < 200)) return;
+      lastAt = now;
+      lastLoaded = loaded;
+      emit({ uploading: { name: f.name, kind: 'font', loaded, total, uploadId: uploadId || undefined } });
+    };
     try {
-      const res = await uploadBlob(f.data, f.fileName || f.name + '.ttf', 'font');
+      emit({ uploading: { name: f.name, kind: 'font', loaded: 0, total } });
+      const res = await uploadBlob(f.data, f.fileName || f.name + '.ttf', 'font', {
+        sha256: f.sha256, signal, onSession: id => { uploadId = id; report(0); }, onProgress: report,
+      });
       await db.fonts.update(f.id, { blobId: res.blob.id, dirty: true, hlc: nextHlc() });
     } catch (e) {
+      if (signal.aborted) throw new Error('上传已取消');
       if (e instanceof ApiError && e.status === 401) throw e;
       failures.push(`字体 ${f.name} ${e instanceof ApiError ? e.message : '上传失败'}`);
+    } finally {
+      emit({ uploading: null });
     }
   }
   return failures;
@@ -416,7 +468,8 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
   if (!getToken()) return state;
   if (syncing) return state;
   syncing = true;
-  emit({ running: true, lastError: null, unauthorized: false });
+  uploadAbort = new AbortController();
+  emit({ running: true, lastError: null, unauthorized: false, uploading: null });
   let pulled = 0, pushed = 0, rejectedCount = 0;
   try {
     if (!navigator.onLine) throw new ApiError(0, 'network', '当前离线，联网后再同步');
@@ -424,7 +477,7 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
     // sync endpoint's normal timeout.
     if (!await pingServer(3000)) throw new ApiError(0, 'network', '无法连接服务器，请检查网络或服务器地址');
     await pruneConflictRecords().catch(() => undefined);
-    const failures = await syncFiles();
+    const failures = await syncFiles(uploadAbort.signal);
     // push in batches
     const dirty = await collectDirty();
     const batchSize = 400;
@@ -497,7 +550,8 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
     emit({ lastError: msg, unauthorized: e instanceof ApiError && e.status === 401 });
   } finally {
     syncing = false;
-    emit({ running: false });
+    uploadAbort = null;
+    emit({ running: false, uploading: null });
   }
   return state;
 }

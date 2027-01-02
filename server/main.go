@@ -20,7 +20,7 @@ import (
 //go:embed webdist
 var embeddedWeb embed.FS
 
-const ireadAppVersion = "0.22.7"
+const ireadAppVersion = "0.23.0"
 
 type Server struct {
 	uploadLocks           [64]sync.Mutex
@@ -73,6 +73,8 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/sync/push", s.requireAuth(s.handleSyncPush))
 	m.HandleFunc("/api/blobs", s.requireAuth(s.handleBlobs))
 	m.HandleFunc("/api/blobs/", s.requireAuth(s.handleBlobByID))
+	m.HandleFunc("/api/uploads", s.requireAuth(func(w http.ResponseWriter, r *http.Request) { s.handleUploads(w, r) }))
+	m.HandleFunc("/api/uploads/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) { s.handleUploadByID(w, r, userFrom(r)) }))
 	m.HandleFunc("/api/settings", s.requireAuth(s.handleClientSettings))
 	m.HandleFunc("/api/me/storage", s.requireAuth(s.handleMyStorage))
 	m.HandleFunc("/api/me/storage/cleanup", s.requireAuth(s.handleMyStorageCleanup))
@@ -92,6 +94,9 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/admin/backups", s.requireAdmin(s.handleBackups))
 	m.HandleFunc("/api/admin/backups/upload", s.requireAdmin(s.handleBackupUpload))
 	m.HandleFunc("/api/admin/backups/", s.requireAdmin(s.handleBackupByFilename))
+	m.HandleFunc("/api/admin/backup-policy", s.requireAdmin(s.handleBackupPolicy))
+	m.HandleFunc("/api/admin/backups/offsite", s.requireAdmin(s.handleOffsiteBackups))
+	m.HandleFunc("/api/admin/backups/offsite/", s.requireAdmin(s.handleOffsiteBackupByFilename))
 	m.HandleFunc("/api/admin/audit", s.requireAdmin(s.handleAdminAudit))
 	m.HandleFunc("/api/admin/devices", s.requireAdmin(s.handleAdminDevices))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +231,7 @@ func (s *Server) init() error {
 	}
 	s.cleanupStorageTemp()
 	s.cleanupBackupTemp()
+	s.cleanupUploadSessions()
 	if s.cfg.BlobCacheBytes > 0 {
 		_, _ = s.pruneBlobCache(s.cfg.BlobCacheBytes)
 	}
@@ -254,6 +260,8 @@ func (s *Server) init() error {
 	s.ensureBootstrap()
 	s.compactSyncHistory()
 	s.setupRoutes()
+	go s.backupSchedulerLoop()
+	go s.maintenanceLoop()
 	return nil
 }
 

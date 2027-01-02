@@ -28,6 +28,7 @@ func (s *Server) handleMyStorage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, tempBytes, _ := dirStats(s.blobCacheTemp())
+	uploadCount, uploadReserved, uploadTempBytes := s.uploadStorageStats(u.ID)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"usersRoot":       s.files.Root(),
 		"userDir":         s.files.UserDir(u.ID),
@@ -39,6 +40,7 @@ func (s *Server) handleMyStorage(w http.ResponseWriter, r *http.Request) {
 		"cacheBytes":      s.cacheSizeForUser(u.ID),
 		"cacheLimitBytes": s.cfg.BlobCacheBytes,
 		"backupBytes":     backupBytes, "tempBytes": tempBytes,
+		"uploadCount": uploadCount, "uploadReservedBytes": uploadReserved, "uploadTempBytes": uploadTempBytes,
 		"backend": backendKind, "backendName": backendName,
 		"jobs": jobs, "busy": s.storageWritesBlocked(),
 	})
