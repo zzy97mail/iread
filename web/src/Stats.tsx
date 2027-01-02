@@ -40,6 +40,21 @@ const STATS_MODULES = [
 type StatsModuleKey = typeof STATS_MODULES[number]['key'];
 const DEFAULT_STATS_MODULES = Object.fromEntries(STATS_MODULES.map(module => [module.key, true])) as Record<StatsModuleKey, boolean>;
 const STATS_MODULES_KEY = 'iread.statsModules.v1';
+const STATS_VIEW_KEY = 'iread.statsView.v1';
+const STATS_SCOPES: readonly SummaryScope[] = ['day', 'month', 'year', 'all'];
+function readStatsView(): { scope: SummaryScope; selected: string } {
+  const today = dayKey();
+  try {
+    const saved = JSON.parse(localStorage.getItem(STATS_VIEW_KEY) || '{}') as { scope?: unknown; selected?: unknown };
+    const scope = typeof saved.scope === 'string' && (STATS_SCOPES as readonly string[]).includes(saved.scope)
+      ? saved.scope as SummaryScope : 'month';
+    const validSelected = typeof saved.selected === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.selected) && saved.selected <= today;
+    const selected = validSelected && dayKey(new Date(`${saved.selected}T12:00:00`).getTime()) === saved.selected ? saved.selected : today;
+    return { scope, selected };
+  } catch {
+    return { scope: 'month', selected: today };
+  }
+}
 const BOOK_COLORS = ['#0066cc', '#4b9bff', '#7d5fff', '#2bb673', '#f0a33b', '#e5607a', '#6f7a8c', '#9b6bda'];
 
 function bookColor(bookId: string) {
@@ -520,8 +535,8 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const [data, setData] = useState<Awaited<ReturnType<typeof loadStats>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
-  const [selected, setSelected] = useState(today);
-  const [summaryScope, setSummaryScope] = useState<SummaryScope>('all');
+  const [selected, setSelected] = useState(() => readStatsView().selected);
+  const [summaryScope, setSummaryScope] = useState<SummaryScope>(() => readStatsView().scope);
   const [detailId, setDetailId] = useState('');
   const [reportYear, setReportYear] = useState<number | null>(null);
   useEffect(() => {
@@ -550,6 +565,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const mobile = useIsMobile();
   const database = db;
   useEffect(() => { try { localStorage.setItem(STATS_MODULES_KEY, JSON.stringify(visibleModules)); } catch { /* ignore storage failures */ } }, [visibleModules]);
+  useEffect(() => {
+    try { localStorage.setItem(STATS_VIEW_KEY, JSON.stringify({ scope: summaryScope, selected })); } catch { /* ignore storage failures */ }
+  }, [summaryScope, selected]);
   useEffect(() => {
     const sub = liveQuery(() => loadStats(database)).subscribe({ next: setData, error: () => setFailed(true) });
     return () => sub.unsubscribe();

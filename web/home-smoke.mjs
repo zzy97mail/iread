@@ -165,7 +165,8 @@ try {
   const statsScope = page.locator('.rs-scope-tabs');
   await page.locator('.rs-goals-panel .reading-goal-row').first().waitFor();
   assert.equal(await page.locator('.rs-goals-panel .reading-goal-row').count(), 3, 'stats goal module shows all goals');
-  assert.equal(await page.locator('.rs-period-nav').count(), 0, 'total scope has no period navigation');
+  assert.equal(await statsScope.getByRole('button', { name: '月', exact: true }).getAttribute('aria-pressed'), 'true', 'stats default to month scope');
+  assert.equal(await page.locator('.rs-period-nav').count(), 1, 'month scope has period navigation');
   await statsScope.getByRole('button', { name: '月', exact: true }).click();
   assert.equal(await page.getByRole('button', { name: '上个月' }).count(), 1, 'month scope has a previous-month control');
   assert.ok(await page.locator('.rs-calendar button.is-goal-met').count() > 0, 'calendar marks goal days');
@@ -194,6 +195,8 @@ try {
   assert.equal(await page.locator('.rs-summary .rs-card').filter({ hasText: '阅读天数' }).count(), 0, 'day summary has no reading-days card');
   assert.equal(await page.locator('.rs-summary .rs-card').filter({ hasText: '日均阅读' }).count(), 0, 'day summary has no daily-average card');
   assert.equal(await page.locator('.rs-calendar-panel').isVisible(), false, 'calendar is hidden in day scope');
+  await statsScope.getByRole('button', { name: '总', exact: true }).click();
+  assert.equal(await page.locator('.rs-period-nav').count(), 0, 'total scope has no period navigation');
   await page.getByRole('button', { name: '统计操作', exact: true }).click();
   await page.getByRole('button', { name: /年度报告/ }).click();
   await page.locator('.report-goals').waitFor();

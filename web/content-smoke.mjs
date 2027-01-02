@@ -93,7 +93,7 @@ try {
 
   // Annual report page and both downloads.
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();
-  await page.getByText('累计阅读时长').waitFor();
+  await page.locator('.rs-summary').waitFor();
   await page.getByRole('button', { name: '年度报告', exact: true }).click();
   await page.getByRole('heading', { name: /年度阅读报告$/ }).waitFor();
   await page.getByLabel('报告年份').waitFor();

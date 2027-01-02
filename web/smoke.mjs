@@ -151,7 +151,7 @@ try {
   await overlayCount(0);
   await first.getByRole('button', { name: '返回书架' }).click();
   await first.getByRole('button', { name: '阅读统计' }).click();
-  await first.getByText('累计阅读时长').waitFor();
+  await first.locator('.rs-summary').waitFor();
   await first.locator('.rs-scope-tabs').getByRole('button', { name: '月', exact: true }).click();
   await first.getByRole('button', { name: '上个月' }).click();
   await first.getByRole('button', { name: '回到今天' }).click();

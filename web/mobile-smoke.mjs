@@ -138,7 +138,7 @@ try {
 
   // Stats export lives in the title menu too.
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();
-  await page.getByText('累计阅读时长').waitFor();
+  await page.locator('.rs-summary').waitFor();
   await page.getByRole('button', { name: '统计操作', exact: true }).click();
   const statsSheet = page.getByRole('dialog', { name: '统计操作' });
   await statsSheet.waitFor();
@@ -166,7 +166,7 @@ try {
   await page.getByRole('heading', { name: '我的笔记' }).waitFor();
   assert.equal(await noOverflow(), true, '320px notes has no horizontal overflow');
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();
-  await page.getByText('累计阅读时长').waitFor();
+  await page.locator('.rs-summary').waitFor();
   assert.notEqual(await page.locator('.rs-cards').first().evaluate(element => getComputedStyle(element).rowGap), '0px', 'stats cards have spacing');
   assert.equal(await noOverflow(), true, '320px stats has no horizontal overflow');
   await page.getByRole('button', { name: '我的', exact: true }).click();

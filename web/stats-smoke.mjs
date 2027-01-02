@@ -177,7 +177,12 @@ try {
   };
   const textOf = async selector => (await page.locator(selector).innerText()).trim();
 
-  // --- all scope baseline and layout ---
+  // --- default month, then total-scope baseline and layout ---
+  await waitSeconds(4994);
+  assert.equal(await scopeButton('月').getAttribute('aria-pressed'), 'true', 'stats default to month scope');
+  assert.equal(await page.locator('.rs-period-nav').count(), 1, 'default month scope has period navigation');
+  assert.equal(await page.locator('.rs-calendar-panel').isVisible(), true, 'default month scope shows the calendar');
+  await clickScope('总');
   await waitSeconds(12494);
   assert.equal(await textOf('.rs-subtitle'), '阅读数据截至 2026-06-15');
   assert.equal(await page.locator('.rs-period-nav').count(), 0, 'total scope has no period navigation');
@@ -528,6 +533,22 @@ try {
   await manager.getByRole('button', { name: '关闭', exact: true }).click();
   await waitSeconds(12000);
 
+  // Reopening the stats page restores both the last scope and selected day.
+  await clickScope('日');
+  await waitSeconds(600);
+  await clickPeriod('前一天', 1500);
+  await page.waitForFunction(() => {
+    const view = JSON.parse(localStorage.getItem('iread.statsView.v1') || '{}');
+    return view.scope === 'day' && view.selected === '2026-06-14';
+  });
+  await page.getByRole('button', { name: '我的书架', exact: true }).click();
+  await page.getByRole('heading', { name: '我的书架' }).waitFor();
+  await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读统计' }).waitFor();
+  await waitSeconds(1500);
+  assert.equal(await scopeButton('日').getAttribute('aria-pressed'), 'true', 'last stats scope is restored');
+  assert.equal(await periodLabel(), '2026-06-14', 'last selected day is restored');
+
   // --- empty account state ---
   const emptyContext = await browser.newContext({ baseURL, viewport: { width: 1100, height: 1000 }, timezoneId: 'Asia/Shanghai' });
   const empty = await emptyContext.newPage();
@@ -537,7 +558,9 @@ try {
   await empty.getByRole('button', { name: '阅读统计', exact: true }).click();
   await empty.getByRole('heading', { name: '阅读统计' }).waitFor();
   await empty.locator('.rs-summary .rs-total strong[title="0 秒"]').waitFor();
-  assert.equal(await empty.locator('.rs-period-nav').count(), 0);
+  assert.equal(await empty.locator('.rs-scope-tabs').getByRole('button', { name: '月', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await empty.locator('.rs-period-nav').count(), 1);
+  assert.equal(await empty.locator('.rs-calendar-panel').isVisible(), true);
   assert.equal((await empty.locator('.rs-ranking-panel .rs-empty').innerText()).trim(), '这段时间还没有阅读记录');
   assert.equal((await empty.locator('.rs-goals-panel').innerText()).includes('还没有阅读目标'), true);
   assert.equal((await empty.locator('.rs-weekday-panel .rs-mini-metrics > div').filter({ hasText: '最常阅读' }).locator('strong').innerText()).trim(), '—');
@@ -546,7 +569,6 @@ try {
   assert.equal((await empty.locator('.rs-hours-panel .rs-mini-metrics > div').filter({ hasText: '平均开始' }).locator('strong').innerText()).trim(), '—');
   assert.equal(await empty.getByRole('button', { name: '导出 CSV', exact: true }).isDisabled(), true);
   assert.equal(await empty.getByRole('button', { name: '导出 JSON', exact: true }).isDisabled(), true);
-  assert.equal(await empty.locator('.rs-calendar-panel').isVisible(), false);
   await emptyContext.close();
 
   assert.deepEqual(errors, [], 'no page errors');
