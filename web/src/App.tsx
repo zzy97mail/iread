@@ -3,6 +3,7 @@ import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerE
 import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, exitReread, finishReread, getChapterIndex, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveChapterIndex, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, startReread, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
+import { isPlausibleReadingSpeed } from './lib/readingSpeed';
 import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
 import { dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, BookChapterIndex, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
@@ -2545,8 +2546,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
       for (const session of sessions) {
         if (session.deleted) continue;
         read += session.activeSeconds || 0;
-        if (session.chars && session.chars > 0 && session.activeSeconds > 0) {
-          chars += session.chars;
+        if (isPlausibleReadingSpeed(session.chars, session.activeSeconds)) {
+          chars += session.chars ?? 0;
           charsSeconds += session.activeSeconds;
         }
       }

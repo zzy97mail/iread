@@ -27,7 +27,8 @@ try {
   await page.getByText('已导入 1 本书').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
   await page.locator('.book-card .cover').click();
   await page.locator('.txt-reader').waitFor();
-  await page.waitForTimeout(1800);
+  // Simulate enough reading time for 1005 characters to stay below the plausible speed cap.
+  await page.waitForTimeout(23000);
   // Crossing into chapter two completes chapter one; its counted characters
   // are far larger than a zero-progress estimate.
   await page.locator('.txt-reader-scroll').evaluate(element => {
@@ -66,8 +67,38 @@ try {
   const wordCard = page.locator('.rs-card').filter({ hasText: '阅读字数' });
   const speedCard = page.locator('.rs-card').filter({ hasText: '阅读速度' });
   await wordCard.getByText(/1,005字|1005字/).waitFor();
-  assert.match(await speedCard.innerText(), /\d+字\/分/, 'speed is computed from counted words and reading time');
-  assert.ok(await speedCard.innerText() !== '—', 'speed is not empty after a chapter completes');
+  // Inject a page-flipping session (49k chars in ~2.5 min). It must not be
+  // included in the speed average, while the earlier plausible session is.
+  await page.evaluate(async () => {
+    const databases = await indexedDB.databases();
+    const name = databases.find(database => database.name?.startsWith('iread-account-'))?.name;
+    if (!name) throw new Error('missing account database');
+    const d = new Date();
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const database = request.result;
+        const tx = database.transaction('sessions', 'readwrite');
+        tx.objectStore('sessions').put({
+          id: 'fast-flip-session', bookId: 'fast-flip-book', startedAt: d.getTime() - 149000, endedAt: d.getTime(),
+          activeSeconds: 149, chars: 49250, dayKey: key, updatedAt: d.getTime(), dirty: false,
+        });
+        tx.oncomplete = () => { database.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  });
+  // Dexie's liveQuery is not notified by a raw IndexedDB write, so reopen the page.
+  await page.getByRole('button', { name: '我的书架', exact: true }).click();
+  await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+  await page.getByRole('heading', { name: '阅读统计' }).waitFor();
+  await wordCard.getByText(/5万字|50,255字/).waitFor({ timeout: 5000 });
+  const speedText = await speedCard.innerText();
+  assert.match(speedText, /\d+字\/分/, 'speed is computed from counted words and reading time');
+  assert.ok(speedText !== '—', 'speed is not empty after plausible reading time');
+  assert.ok(Number(speedText.match(/(\d+)字\/分/)?.[1]) <= 3000, 'speed below the plausible reading cap');
   // EPUB/FB2-style books count per spine section. The fixture has two sections
   // whose non-whitespace text totals 69 characters.
   await page.getByRole('button', { name: '我的书架', exact: true }).click();

@@ -11,6 +11,7 @@ import { Sheet } from './Sheet';
 import { confirmDialog } from './Dialog';
 import { ReadingGoals } from './ReadingGoals';
 import { downloadBlob } from './lib/shareCard';
+import { isPlausibleReadingSpeed } from './lib/readingSpeed';
 import './stats.css';
 
 const minute = 60;
@@ -53,7 +54,7 @@ function bookAuthor(book?: Book | null) {
   return book?.metadataAuthor || book?.author || '未知作者';
 }
 
-type BookPeriod = { seconds: number; chars: number; charSeconds: number; latest: number };
+type BookPeriod = { seconds: number; chars: number; speedChars: number; speedSeconds: number; latest: number };
 function period() {
   return { seconds: 0, chars: 0, notes: 0, books: new Map<string, BookPeriod>() };
 }
@@ -83,10 +84,13 @@ function summarize(sessions: ReadingSession[], annotations: Annotation[], bookma
     for (const p of [all, get(key.slice(0, 7)), get(key)]) {
       p.seconds += activeSeconds;
       p.chars += sessionChars;
-      const book = p.books.get(bookId) ?? { seconds: 0, chars: 0, charSeconds: 0, latest: 0 };
+      const book = p.books.get(bookId) ?? { seconds: 0, chars: 0, speedChars: 0, speedSeconds: 0, latest: 0 };
       book.seconds += activeSeconds;
       book.chars += sessionChars;
-      if (sessionChars > 0) book.charSeconds += activeSeconds;
+      if (isPlausibleReadingSpeed(sessionChars, activeSeconds)) {
+        book.speedChars += sessionChars;
+        book.speedSeconds += activeSeconds;
+      }
       book.latest = Math.max(book.latest, endedAt || startedAt);
       p.books.set(bookId, book);
     }
@@ -94,7 +98,7 @@ function summarize(sessions: ReadingSession[], annotations: Annotation[], bookma
     if (!Number.isNaN(started.getTime())) {
       weekdaySeconds[(started.getDay() + 6) % 7] += activeSeconds;
       hours[started.getHours()] += activeSeconds;
-      if (sessionChars > 0) {
+      if (isPlausibleReadingSpeed(sessionChars, activeSeconds)) {
         speedSeconds += activeSeconds;
         speedChars += sessionChars;
       }
@@ -203,8 +207,8 @@ function formatCount(value: number) {
 }
 
 function bookSpeed(book: BookPeriod | undefined) {
-  if (!book || book.charSeconds <= 0 || book.chars <= 0) return null;
-  return Math.round(book.chars / book.charSeconds * 60);
+  if (!book || book.speedSeconds <= 0 || book.speedChars <= 0) return null;
+  return Math.round(book.speedChars / book.speedSeconds * 60);
 }
 
 function download(name: string, content: string, type: string) {
@@ -245,10 +249,13 @@ function buildYearReport(sessions: ReadingSession[], dates: Map<string, Period>,
     const monthIndex = Number(session.dayKey.slice(5, 7)) - 1;
     if (monthIndex >= 0 && monthIndex < 12) monthly[monthIndex] += session.activeSeconds;
     daySeconds.set(session.dayKey, (daySeconds.get(session.dayKey) ?? 0) + session.activeSeconds);
-    const book = books.get(session.bookId) ?? { seconds: 0, chars: 0, charSeconds: 0, latest: 0 };
+    const book = books.get(session.bookId) ?? { seconds: 0, chars: 0, speedChars: 0, speedSeconds: 0, latest: 0 };
     book.seconds += session.activeSeconds;
     book.chars += sessionChars;
-    if (sessionChars > 0) book.charSeconds += session.activeSeconds;
+    if (isPlausibleReadingSpeed(sessionChars, session.activeSeconds)) {
+      book.speedChars += sessionChars;
+      book.speedSeconds += session.activeSeconds;
+    }
     book.latest = Math.max(book.latest, session.endedAt || session.startedAt);
     books.set(session.bookId, book);
     const started = new Date(session.startedAt);
@@ -1097,7 +1104,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <summary>统计说明</summary>
       <p>只记录正文可见时长。切到后台、打开目录或工具时暂停；默认连续 2 分钟无操作后暂停，翻页、滚动或触摸正文会恢复。时长是估算值，多台设备同时阅读会分别累计。</p>
       <p>时长按已保存的阅读记录累加，移出书架后保留历史时长。每天或每本书累计满 1 分钟，才计入阅读天数或累计阅读书籍。今天未满 1 分钟时，连续阅读从昨天算起。</p>
-      <p>阅读字数按读完章节累计，二刷期间允许同一章节再次累计；普通打开已读完书籍不重复累计字数。阅读速度使用有字数会话的总字数除以总时长加权计算，不要求满 1 分钟；固定版式不计字数与速度。星期和时段按会话开始时间归属。</p>
+      <p>阅读字数按读完章节累计，二刷期间允许同一章节再次累计；普通打开已读完书籍不重复累计字数。阅读速度使用有字数的合理速度会话加权计算，不要求满 1 分钟；超过 3000 字/分钟的快速翻页会话不参与速度计算。固定版式不计字数与速度。星期和时段按会话开始时间归属。</p>
       <p>日历按阅读记录中的日期归类，日期下方显示当天阅读分钟数，每个日期格按书籍显示横向柱；同一本书在相邻日期会跨日期格连成一条横柱，换周后另起一行。排行百分比为该书在所选范围内的时长占比。</p>
       <p>热力图显示当前年份每天的阅读时长；颜色越深代表当天阅读越久。笔记只统计未删除的划线、高亮和独立想法，书签另计。</p>
     </details>
