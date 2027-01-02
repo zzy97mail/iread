@@ -11,6 +11,8 @@
 > 参考：[v0.20 迭代方案](v0.20-plan.md) §5、[存储后端设计](sync-backends.md) §5–§7，以及 `server/blob_cache.go`、`server/blobs.go`、`server/storage_backup.go`、`server/storage_jobs.go`。
 >
 > 实施状态：4.5 本地存储目录、4.6 字体名称预览已在 v0.21.5 交付；v0.21.6 修复了部分字体的 vhea 表版本异常；4.1 上传会话、4.3 自动备份/保留/异地副本和 4.4 维护观测已在 v0.23.0 交付。4.2 Range/HEAD 与客户端远端 PDF/EPUB 流式读取已在 v0.24.0 交付，方案见 [v0.24 迭代方案](v0.24-plan.md)。
+>
+> 下一步：v0.25.0 规划 S3 预签名直下与迁移旧后端账本/安全回收，见 [v0.25 迭代方案](v0.25-plan.md)。
 
 ## 1. 现状与问题
 
