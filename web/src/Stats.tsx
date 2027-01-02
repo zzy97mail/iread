@@ -590,7 +590,10 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const bookMap = new Map(books.map(book => [book.id, book]));
   const collectionNames = new Map(data.collections.map(collection => [collection.id, collection.name]));
   const progressMap = new Map(data.progress.filter(progress => !progress.deleted).map(progress => [progress.bookId, progress.fraction]));
-  const validSessions = summarySessions.filter(session => !session.deleted && Number.isFinite(session.activeSeconds) && session.activeSeconds > 0);
+  const statsNow = Date.now();
+  const validSessions = summarySessions.filter(session => !session.deleted && Number.isFinite(session.activeSeconds) && session.activeSeconds > 0 &&
+    session.activeSeconds <= 86400 && Number.isFinite(session.startedAt) && session.startedAt <= statsNow &&
+    /^\d{4}-\d{2}-\d{2}$/.test(session.dayKey));
   const finishedBooks = shelf.filter(book => book.status === 'finished' || (progressMap.get(book.id) ?? 0) >= .995);
   const scopedFinishedBooks = finishedBooks.filter(book => {
     if (summaryScope === 'all') return true;
@@ -629,7 +632,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const todaySeconds = dates.get(today)?.seconds ?? 0;
   const averageDay = days.size ? all.seconds / days.size : 0;
   const averageSession = validSessions.length ? summaryStats.all.seconds / validSessions.length : 0;
-  const averageStart = averageStartHour(summarySessions);
+  const averageStart = averageStartHour(validSessions);
   const scopedHours = summaryStats.hours;
   const nightSeconds = scopedHours.slice(22).reduce((sum, value) => sum + value, 0) + scopedHours.slice(0, 6).reduce((sum, value) => sum + value, 0);
   const nightShare = summaryStats.all.seconds ? nightSeconds / summaryStats.all.seconds * 100 : 0;
@@ -650,10 +653,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     { label: '3小时+', test: (value: number) => value >= 10800 },
   ].map(bucket => ({ label: bucket.label, count: activeDaySeconds.filter(bucket.test).length }));
   const scopedWeekday = summaryStats.weekdaySeconds;
-  const peakWeekday = scopedWeekday.indexOf(Math.max(...scopedWeekday));
+  const weekdayTotal = scopedWeekday.reduce((sum, value) => sum + value, 0);
+  const peakWeekday = weekdayTotal > 0 ? scopedWeekday.indexOf(Math.max(...scopedWeekday)) : -1;
   const workdayAverage = scopedWeekday.slice(0, 5).reduce((sum, value) => sum + value, 0) / 5;
   const weekendAverage = scopedWeekday.slice(5).reduce((sum, value) => sum + value, 0) / 2;
-  const weekShare = scopedWeekday.reduce((sum, value) => sum + value, 0) ? scopedWeekday[peakWeekday] / scopedWeekday.reduce((sum, value) => sum + value, 0) * 100 : 0;
+  const weekShare = weekdayTotal ? scopedWeekday[peakWeekday] / weekdayTotal * 100 : 0;
   const progressValues = shelf.map(book => progressMap.get(book.id) ?? 0).filter(value => value > 0);
   const averageProgress = progressValues.length ? progressValues.reduce((sum, value) => sum + value, 0) / progressValues.length * 100 : 0;
   const monday = shiftDate(today, -(new Date().getDay() + 6) % 7);
@@ -1052,7 +1056,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <div className="rs-row"><h2>星期分布</h2><small>按星期统计阅读时长</small></div>
       <HabitBars values={scopedWeekday} labels={weekdays} caption="按星期的阅读时长" />
       <div className="rs-mini-metrics">
-        <div><span>最常阅读</span><strong>星期{weekdays[peakWeekday >= 0 ? peakWeekday : 0]}</strong><small>{Math.round(weekShare)}% 占比</small></div>
+        <div><span>最常阅读</span><strong>{peakWeekday >= 0 ? `星期${weekdays[peakWeekday]}` : '—'}</strong><small>{peakWeekday >= 0 ? `${Math.round(weekShare)}% 占比` : '暂无数据'}</small></div>
         <div><span>工作日日均</span><strong>{compactDuration(workdayAverage)}</strong></div>
         <div><span>周末日均</span><strong>{compactDuration(weekendAverage)}</strong></div>
         <div><span>阅读天数</span><strong>{summaryStats.days.size} 天</strong></div>

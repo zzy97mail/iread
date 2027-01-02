@@ -40,8 +40,10 @@ export function ReadingGoals({ goals, sessions, books, onSetup }: {
 
   const normalized = goalsOf(goals);
   const byDay = new Map<string, number>();
+  const now = Date.now();
   for (const session of sessions) {
-    if (session.deleted || !Number.isFinite(session.activeSeconds) || session.activeSeconds <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(session.dayKey)) continue;
+    if (session.deleted || !Number.isFinite(session.activeSeconds) || session.activeSeconds <= 0 || session.activeSeconds > 86400 ||
+      !Number.isFinite(session.startedAt) || session.startedAt > now || !/^\d{4}-\d{2}-\d{2}$/.test(session.dayKey)) continue;
     byDay.set(session.dayKey, (byDay.get(session.dayKey) ?? 0) + session.activeSeconds);
   }
   const dailySeconds = byDay.get(today) ?? 0;
