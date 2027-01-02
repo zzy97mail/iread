@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -326,6 +327,16 @@ func (b *s3Backend) Open(ctx context.Context, key string) (io.ReadCloser, error)
 		return nil, err
 	}
 	return obj, nil
+}
+
+// PresignGet creates a short-lived URL for a single object. It signs locally
+// and does not contact the S3 endpoint.
+func (b *s3Backend) PresignGet(ctx context.Context, key string, expires time.Duration) (string, error) {
+	u, err := b.client.PresignedGetObject(ctx, b.bucket, key, expires, nil)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
 }
 
 // OpenRange requests only [offset, offset+length) from S3.

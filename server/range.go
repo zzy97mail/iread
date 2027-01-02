@@ -31,6 +31,10 @@ type storageReadMetrics struct {
 	CacheMisses         atomic.Int64
 	FullDownloads       atomic.Int64
 	FullDownloadBytes   atomic.Int64
+	TicketRequests      atomic.Int64
+	TicketDirect        atomic.Int64
+	TicketProxy         atomic.Int64
+	TicketPresignErrors atomic.Int64
 }
 
 func (m *storageReadMetrics) snapshot() map[string]int64 {
@@ -47,6 +51,10 @@ func (m *storageReadMetrics) snapshot() map[string]int64 {
 		"cacheMisses":              m.CacheMisses.Load(),
 		"fullDownloads":            m.FullDownloads.Load(),
 		"fullDownloadBytes":        m.FullDownloadBytes.Load(),
+		"ticketRequests":           m.TicketRequests.Load(),
+		"ticketDirect":             m.TicketDirect.Load(),
+		"ticketProxy":              m.TicketProxy.Load(),
+		"ticketPresignErrors":      m.TicketPresignErrors.Load(),
 	}
 }
 

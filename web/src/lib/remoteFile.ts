@@ -1,7 +1,19 @@
-import { readBlobRange } from './api';
+import { readBlobRange, readBlobRangeUrl, type BlobDownloadTicket } from './api';
 
 const BLOCK_SIZE = 256 * 1024;
 const MAX_CACHE_BYTES = 24 * 1024 * 1024;
+
+interface DirectRange {
+  url: string;
+  expiresAt: number;
+  refresh: () => Promise<BlobDownloadTicket>;
+}
+
+interface RemoteRangeOptions {
+  etag?: string;
+  signal?: AbortSignal;
+  direct?: DirectRange;
+}
 
 /**
  * A File-like remote source for PDF.js and zip.js. It is deliberately not a
@@ -16,18 +28,20 @@ export class RemoteRangeFile {
   readonly type: string;
   private readonly etag?: string;
   private readonly signal?: AbortSignal;
+  private direct?: DirectRange;
   private readonly cache = new Map<number, Uint8Array>();
   private readonly pending = new Map<number, Promise<Uint8Array>>();
   private cacheBytes = 0;
   private closed = false;
 
-  constructor(blobId: string, size: number, name: string, type: string, options: { etag?: string; signal?: AbortSignal } = {}) {
+  constructor(blobId: string, size: number, name: string, type: string, options: RemoteRangeOptions = {}) {
     this.blobId = blobId;
     this.size = size;
     this.name = name;
     this.type = type;
     this.etag = options.etag;
     this.signal = options.signal;
+    this.direct = options.direct;
   }
 
   private layout(offset: number, length: number): { start: number; end: number } {
@@ -36,10 +50,51 @@ export class RemoteRangeFile {
     return { start, end: Math.max(start, Math.min(this.size, start + safeLength)) };
   }
 
+  private async refreshDirect(): Promise<void> {
+    const current = this.direct;
+    if (!current) return;
+    try {
+      const ticket = await current.refresh();
+      if (ticket.transfer === 'direct' && ticket.url && ticket.range) {
+        this.direct = { url: ticket.url, expiresAt: ticket.expiresAt, refresh: current.refresh };
+      } else {
+        this.direct = undefined;
+      }
+    } catch {
+      this.direct = undefined;
+    }
+  }
+
   private async fetchBlock(index: number): Promise<Uint8Array> {
     const start = index * BLOCK_SIZE;
     const end = Math.min(this.size, start + BLOCK_SIZE);
-    const data = await readBlobRange(this.blobId, start, end - 1, this.signal, this.etag);
+    let data: Uint8Array;
+    if (this.direct) {
+      if (Date.now() >= this.direct.expiresAt - 5000) await this.refreshDirect();
+      if (this.direct) {
+        try {
+          data = await readBlobRangeUrl(this.direct.url, start, end - 1, this.signal);
+        } catch (error) {
+          if (this.signal?.aborted) throw error;
+          await this.refreshDirect();
+          if (this.direct) {
+            try {
+              data = await readBlobRangeUrl(this.direct.url, start, end - 1, this.signal);
+            } catch (again) {
+              if (this.signal?.aborted) throw again;
+              this.direct = undefined;
+              data = await readBlobRange(this.blobId, start, end - 1, this.signal, this.etag);
+            }
+          } else {
+            data = await readBlobRange(this.blobId, start, end - 1, this.signal, this.etag);
+          }
+        }
+      } else {
+        data = await readBlobRange(this.blobId, start, end - 1, this.signal, this.etag);
+      }
+    } else {
+      data = await readBlobRange(this.blobId, start, end - 1, this.signal, this.etag);
+    }
     if (data.byteLength !== end - start) throw new Error('范围读取长度不一致');
     this.cacheBlock(index, data);
     return data;

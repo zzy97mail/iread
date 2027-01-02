@@ -20,7 +20,7 @@ import (
 //go:embed webdist
 var embeddedWeb embed.FS
 
-const ireadAppVersion = "0.24.0"
+const ireadAppVersion = "0.25.0"
 
 type Server struct {
 	uploadLocks           [64]sync.Mutex
@@ -92,6 +92,8 @@ func (s *Server) setupRoutes() {
 	m.HandleFunc("/api/admin/storage/backends/", s.requireAdmin(s.handleStorageBackendByID))
 	m.HandleFunc("/api/admin/storage/jobs", s.requireAdmin(s.handleStorageJobs))
 	m.HandleFunc("/api/admin/storage/jobs/", s.requireAdmin(s.handleStorageJobByID))
+	m.HandleFunc("/api/admin/storage/old-copies", s.requireAdmin(s.handleOldBackendCopies))
+	m.HandleFunc("/api/admin/storage/old-copies/cleanup", s.requireAdmin(s.handleOldBackendCleanup))
 	m.HandleFunc("/api/admin/backups", s.requireAdmin(s.handleBackups))
 	m.HandleFunc("/api/admin/backups/upload", s.requireAdmin(s.handleBackupUpload))
 	m.HandleFunc("/api/admin/backups/", s.requireAdmin(s.handleBackupByFilename))

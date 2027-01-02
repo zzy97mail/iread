@@ -471,6 +471,54 @@ export async function downloadBlob(id: string, signal?: AbortSignal): Promise<Bl
   return res.blob();
 }
 
+export interface BlobDownloadTicket {
+  transfer: 'proxy' | 'direct';
+  method?: string;
+  url?: string;
+  expiresAt: number;
+  size: number;
+  etag?: string;
+  range: boolean;
+  reason?: string;
+}
+
+export async function blobDownloadTicket(id: string, signal?: AbortSignal): Promise<BlobDownloadTicket> {
+  return request<BlobDownloadTicket>(`/blobs/${encodeURIComponent(id)}/download-ticket`, {
+    method: 'POST', signal: mergeSignal(signal, 30000),
+  });
+}
+
+export class DirectRangeError extends Error {
+  constructor() {
+    super('直连范围读取失败');
+    this.name = 'DirectRangeError';
+  }
+}
+
+/** Fetch a byte range directly from a short-lived presigned URL. */
+export async function readBlobRangeUrl(
+  url: string, start: number, end: number, signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const res = await fetch(url, {
+    headers: { Range: `bytes=${start}-${end}` },
+    cache: 'no-store',
+    signal: mergeSignal(signal, 30000),
+  });
+  if (res.status !== 206) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new DirectRangeError();
+  }
+  const contentRange = res.headers.get('Content-Range') || '';
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
+  if (!match || Number(match[1]) !== start || Number(match[2]) !== end) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new DirectRangeError();
+  }
+  const data = new Uint8Array(await res.arrayBuffer());
+  if (data.byteLength !== end - start + 1) throw new DirectRangeError();
+  return data;
+}
+
 export class RangeUnsupportedError extends Error {
   constructor() {
     super('服务器不支持范围读取');
@@ -582,6 +630,7 @@ export function adminStorage() {
 export function adminStorageTest() { return request<{ ok: boolean; error?: string }>('/admin/storage/test', { method: 'POST' }); }
 export interface StorageBackend {
   id: string; kind: 'local' | 'webdav' | 's3'; name: string; active: boolean;
+  accessMode: 'proxy' | 'direct'; presignEnabled: boolean;
   createdAt: number; updatedAt: number;
   config: {
     localDir?: string; localDirEffective?: string;
@@ -596,10 +645,10 @@ export interface StorageJob {
   bytesTotal: number; bytesDone: number; error?: string; createdAt: number; updatedAt: number; finishedAt?: number;
 }
 export function adminStorageBackends() { return request<{ backends: StorageBackend[]; activeId: string }>('/admin/storage/backends'); }
-export function adminCreateStorageBackend(input: { kind: string; name: string; config: Record<string, unknown> }) {
+export function adminCreateStorageBackend(input: { kind: string; name: string; config: Record<string, unknown>; accessMode?: 'proxy' | 'direct'; presignEnabled?: boolean }) {
   return request<{ backend: StorageBackend }>('/admin/storage/backends', { method: 'POST', body: JSON.stringify(input) });
 }
-export function adminUpdateStorageBackend(id: string, input: { kind: string; name: string; config: Record<string, unknown> }) {
+export function adminUpdateStorageBackend(id: string, input: { kind: string; name: string; config: Record<string, unknown>; accessMode?: 'proxy' | 'direct'; presignEnabled?: boolean }) {
   return request<{ backend: StorageBackend }>(`/admin/storage/backends/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(input) });
 }
 export function adminDeleteStorageBackend(id: string) {
@@ -617,6 +666,25 @@ export function adminStartStorageJob(kind: string, targetId: string) {
 }
 export function adminStorageJobAction(id: string, action: 'pause' | 'resume' | 'cancel') {
   return request<{ job: StorageJob }>(`/admin/storage/jobs/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+}
+export interface OldBackendCopy {
+  id: number; blobId: string; sourceBackendId: string; sourceKey: string; targetBackendId: string;
+  size: number; migratedAt: number; cleanupAfter: number; state: string; lastError?: string;
+}
+export interface OldBackendCopyReport {
+  backendId: string; name: string; kind: string;
+  pendingCount: number; pendingBytes: number; failedCount: number; failedBytes: number;
+  eligibleCount: number; eligibleBytes: number; invalidatedCount: number;
+  oldestMigratedAt: number; nextEligibleAt: number;
+}
+export interface OldBackendCopiesResponse {
+  now: number; graceDays: number; backends: OldBackendCopyReport[]; preview: OldBackendCopy[];
+}
+export function adminOldBackendCopies() { return request<OldBackendCopiesResponse>('/admin/storage/old-copies'); }
+export function adminCleanupOldBackend(sourceBackendId?: string) {
+  return request<{ job: StorageJob }>('/admin/storage/old-copies/cleanup', {
+    method: 'POST', body: JSON.stringify(sourceBackendId ? { sourceBackendId } : {}),
+  });
 }
 export interface BackupInfo {
   filename: string; size: number; createdAt: number;

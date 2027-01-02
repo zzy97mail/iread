@@ -227,9 +227,11 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	s.storageMu.RLock()
 	defer s.storageMu.RUnlock()
 	rest := strings.TrimPrefix(r.URL.Path, "/api/blobs/")
-	id := rest
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		id = rest[:i]
+	parts := strings.Split(rest, "/")
+	id := parts[0]
+	action := ""
+	if len(parts) > 1 {
+		action = parts[1]
 	}
 	var meta BlobMeta
 	var owner int64
@@ -250,6 +252,14 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 	blobBackend, backendErr := s.blobBackendFor(meta.BackendID)
 	if backendErr != nil {
 		writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
+		return
+	}
+	if action == "download-ticket" {
+		s.handleBlobDownloadTicket(w, r, u, meta, kind, key, blobBackend)
+		return
+	}
+	if action != "" {
+		writeErr(w, http.StatusNotFound, "not_found", "接口不存在")
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -396,9 +406,14 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 				backupBytes += backup.Size
 			}
 		}
+		blobMode, presign := s.cfg.DirectMode, s.cfg.PresignEnabled
+		if row != nil {
+			blobMode = normalizeAccessMode(row.AccessMode)
+			presign = row.PresignEnabled
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"backend": kind, "activeId": s.activeBackendID, "blobMode": s.cfg.DirectMode,
-			"presign": s.cfg.PresignEnabled, "localDir": s.cfg.StorageLocalDir,
+			"backend": kind, "activeId": s.activeBackendID, "blobMode": blobMode,
+			"presign": presign, "localDir": s.cfg.StorageLocalDir,
 			"usersRoot":  s.files.Root(),
 			"cacheBytes": cacheBytes, "cacheFiles": cacheFiles, "cacheLimitBytes": s.cfg.BlobCacheBytes,
 			"quotaTotal": quotaTotal, "logicalUsed": logicalUsed, "userFilesBytes": userFilesBytes, "backupBytes": backupBytes,

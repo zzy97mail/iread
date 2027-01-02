@@ -204,6 +204,9 @@ func (s *Server) runStorageJob(id string) {
 		case "backup_instance":
 			s.runBackupJob(job)
 			return
+		case "cleanup_old_backend":
+			s.runCleanupOldBackendJob(job)
+			return
 		case "move_users_root":
 			s.runMoveRootJob(job)
 		default:
@@ -274,6 +277,11 @@ func (s *Server) runMigrationJob(job *StorageJob) {
 			current.Error = fmt.Sprintf("%s: %v", id, copyErr)
 			_ = s.store.updateStorageJob(*current)
 			s.failStorageJob(current, current.Error)
+			return
+		}
+		migratedAt := time.Now().UnixMilli()
+		if err := s.store.recordBackendCopy(blobBackendCopy{BlobID: id, UserID: uid, Kind: kind, SHA256: sha, Size: size, SourceBackendID: backendID, SourceKey: srcKey, TargetBackendID: job.TargetID, TargetKey: dstKey, MigrationJobID: job.ID, MigratedAt: migratedAt, CleanupAfter: migratedAt + s.oldBackendGrace().Milliseconds()}); err != nil {
+			s.failStorageJob(current, "记录旧后端副本账本失败")
 			return
 		}
 		if _, err := s.store.data.Exec(`UPDATE blobs SET backend_id=? WHERE id=?`, job.TargetID, id); err != nil {
@@ -370,6 +378,7 @@ func (s *Server) finishMigrationJob(job *StorageJob, target *storageBackendRow) 
 	}
 	s.blobs = be
 	s.activeBackendID = target.ID
+	_ = s.store.invalidateBackendCopiesForActive(target.ID)
 	if s.blobPool == nil {
 		s.blobPool = map[string]BlobBackend{}
 	}
@@ -512,6 +521,15 @@ func (s *Server) handleStorageJobByID(w http.ResponseWriter, r *http.Request) {
 		job.BytesDone = 0
 		if job.Kind == "migrate_backend" {
 			_ = s.store.data.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM blobs WHERE backend_id<>?`, job.TargetID).Scan(&job.Total, &job.BytesTotal)
+		}
+		if job.Kind == "cleanup_old_backend" {
+			where := `state IN (?,?) AND cleanup_after<=? AND source_backend_id<>?`
+			args := []any{oldBackendCopyPending, oldBackendCopyFailed, time.Now().UnixMilli(), s.activeBackendID}
+			if job.SourceID != "" {
+				where += ` AND source_backend_id=?`
+				args = append(args, job.SourceID)
+			}
+			_ = s.store.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM blob_backend_copies WHERE `+where, args...).Scan(&job.Total, &job.BytesTotal)
 		}
 		s.beginStorageActivity(job.Kind, job.ID)
 		s.startStorageJobWorker(job.ID)

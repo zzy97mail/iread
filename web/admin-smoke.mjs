@@ -131,6 +131,7 @@ try {
   await page.getByRole('listitem').filter({ hasText: 'admin' }).first().waitFor();
   await button(page, '存储').click();
   await page.getByText('文件占用').waitFor();
+  await page.getByRole('heading', { name: '旧后端副本' }).waitFor();
   await page.getByRole('heading', { name: '在线备份' }).waitFor();
   await page.getByRole('button', { name: '检查完整性' }).waitFor();
   await page.getByText(/服务器本地磁盘 ·/).first().waitFor();
@@ -146,6 +147,9 @@ try {
   const storageForm = page.getByRole('region', { name: '存储后端配置' });
   await chooseCustomOption(page, '存储类型', '本地磁盘', storageForm);
   await storageForm.getByLabel('本地存储目录').waitFor();
+  await chooseCustomOption(page, '存储类型', 'S3 兼容', storageForm);
+  await storageForm.getByLabel('S3 访问方式').waitFor();
+  await storageForm.getByLabel('开启预签名直下').waitFor();
   await storageForm.getByRole('button', { name: '取消', exact: true }).click();
   await button(page, '审计日志').click();
   await page.getByRole('listitem').filter({ hasText: 'admin_delete_user' }).filter({ hasText: name }).waitFor();

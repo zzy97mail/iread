@@ -1,5 +1,5 @@
 import { db } from './db';
-import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, deleteUpload, headBlob, type SyncChange } from './api';
+import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, deleteUpload, headBlob, blobDownloadTicket, type SyncChange } from './api';
 import { getDeviceId, nextHlc, seedHlc, sha256Hex } from './util';
 import { RemoteRangeFile, type BookFileSource } from './remoteFile';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReadingSession, ReaderSettings } from '../types';
@@ -573,16 +573,34 @@ export async function fetchBookSource(book: Book, signal?: AbortSignal): Promise
   const id = book.blobId ?? (await listBlobs()).blobs.find(b => b.sha256 === book.sha256)?.id;
   if (!id) return null;
   if (book.format === 'pdf' || book.format === 'epub') {
+    let ticket = null;
     try {
-      const info = await headBlob(id, signal);
-      if (info.acceptRanges && info.directRange && info.size > 0) {
-        if (!book.blobId) await db.books.update(book.id, { blobId: id });
-        return new RemoteRangeFile(id, info.size, `${book.title}.${book.format}`, sourceMime(book.format), { etag: info.etag, signal });
-      }
+      ticket = await blobDownloadTicket(id, signal);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) throw error;
-      // Older servers or a temporarily unavailable HEAD fall back to the
-      // existing full-download path, which verifies SHA before opening.
+      // Older servers do not have the ticket endpoint; fall through to the
+      // v0.24 HEAD negotiation below.
+    }
+    if (ticket) {
+      if (ticket.range && ticket.size > 0) {
+        if (!book.blobId) await db.books.update(book.id, { blobId: id });
+        const direct = ticket.transfer === 'direct' && ticket.url
+          ? { url: ticket.url, expiresAt: ticket.expiresAt, refresh: () => blobDownloadTicket(id, signal) }
+          : undefined;
+        return new RemoteRangeFile(id, ticket.size, `${book.title}.${book.format}`, sourceMime(book.format), { etag: ticket.etag, signal, direct });
+      }
+    } else {
+      try {
+        const info = await headBlob(id, signal);
+        if (info.acceptRanges && info.directRange && info.size > 0) {
+          if (!book.blobId) await db.books.update(book.id, { blobId: id });
+          return new RemoteRangeFile(id, info.size, `${book.title}.${book.format}`, sourceMime(book.format), { etag: info.etag, signal });
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) throw error;
+        // Older servers or a temporarily unavailable HEAD fall back to the
+        // existing full-download path, which verifies SHA before opening.
+      }
     }
   }
   return fetchBookFile(book, signal);

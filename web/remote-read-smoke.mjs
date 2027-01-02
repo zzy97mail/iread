@@ -35,8 +35,30 @@ try {
   const requests = [];
   second.on('request', request => {
     if (request.url().includes('/api/blobs/')) {
-      requests.push({ method: request.method(), range: request.headers()['range'] || '' });
+      requests.push({ method: request.method(), range: request.headers()['range'] || '', url: request.url() });
     }
+  });
+  let forceDirectFailure = false;
+  let forcedDirectAttempts = 0;
+  await second.route(url => url.pathname.endsWith('/download-ticket'), async route => {
+    if (!forceDirectFailure) {
+      await route.continue();
+      return;
+    }
+    const original = await route.fetch();
+    if (!original.ok()) {
+      await route.fulfill({ status: original.status() });
+      return;
+    }
+    const ticket = await original.json();
+    if (ticket.transfer !== 'proxy') {
+      await route.fulfill({ json: ticket });
+      return;
+    }
+    forcedDirectAttempts++;
+    await route.fulfill({
+      json: { ...ticket, transfer: 'direct', url: `${baseURL}/api/health?forced-direct=1`, expiresAt: Date.now() + 60_000 },
+    });
   });
   await second.goto('/');
   await second.getByLabel('用户名').fill(username);
@@ -60,6 +82,7 @@ try {
   await second.getByRole('button', { name: '返回书架', exact: true }).click();
   await second.locator('.reader-shell').waitFor({ state: 'hidden' });
   await openShelf(second);
+  forceDirectFailure = true;
   await epubCover.click();
   await second.locator('foliate-view').waitFor({ timeout: 30000 });
   let epubReady = false;
@@ -77,7 +100,8 @@ try {
   }
   assert.ok(epubReady, 'remote EPUB rendered its first chapter');
 
-  assert.ok(requests.some(request => request.method === 'HEAD'), 'remote open uses HEAD for capacity negotiation');
+  assert.ok(requests.some(request => request.method === 'POST' && request.url.endsWith('/download-ticket')), 'remote open requests a transfer ticket');
+  assert.ok(forcedDirectAttempts > 0, 'a failing direct URL is attempted before proxy fallback');
   assert.ok(requests.some(request => request.method === 'GET' && request.range.startsWith('bytes=')), 'remote open uses Range GET');
   assert.ok(!requests.some(request => request.method === 'GET' && !request.range), 'streaming open does not issue a full GET');
 

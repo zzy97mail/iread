@@ -294,10 +294,10 @@ function Audit({ revision }: { revision: number }) {
 }
 
 async function loadStorage() {
-  const [config, stats, backends, jobs, backupList] = await Promise.all([
-    api.adminStorage(), api.adminStats(), api.adminStorageBackends(), api.adminStorageJobs(), api.adminBackups(),
+  const [config, stats, backends, jobs, backupList, oldCopies] = await Promise.all([
+    api.adminStorage(), api.adminStats(), api.adminStorageBackends(), api.adminStorageJobs(), api.adminBackups(), api.adminOldBackendCopies(),
   ]);
-  return { config, stats, backends: backends.backends, activeId: backends.activeId, jobs: jobs.jobs, backups: backupList.backups, busy: jobs.busy, restoring: backupList.restoring };
+  return { config, stats, backends: backends.backends, activeId: backends.activeId, jobs: jobs.jobs, backups: backupList.backups, busy: jobs.busy, restoring: backupList.restoring, oldCopies };
 }
 
 type BackendForm = {
@@ -305,10 +305,12 @@ type BackendForm = {
   localDir: string;
   webdavUrl: string; webdavUser: string; webdavPass: string; webdavPrefix: string;
   s3Endpoint: string; s3Bucket: string; s3AccessKey: string; s3SecretKey: string; s3Region: string; s3UseSSL: boolean;
+  accessMode: 'proxy' | 'direct'; presignEnabled: boolean;
 };
 const emptyBackendForm = (): BackendForm => ({
   kind: 'webdav', name: '', localDir: '', webdavUrl: '', webdavUser: '', webdavPass: '', webdavPrefix: 'iread',
   s3Endpoint: '', s3Bucket: '', s3AccessKey: '', s3SecretKey: '', s3Region: 'us-east-1', s3UseSSL: true,
+  accessMode: 'proxy', presignEnabled: false,
 });
 
 function backendSummary(backend: api.StorageBackend): string {
@@ -510,6 +512,7 @@ function Storage({ revision }: { revision: number }) {
       s3Endpoint: String(backend.config.s3Endpoint || ''), s3Bucket: String(backend.config.s3Bucket || ''),
       s3AccessKey: String(backend.config.s3AccessKey || ''), s3SecretKey: '', s3Region: String(backend.config.s3Region || 'us-east-1'),
       s3UseSSL: backend.config.s3UseSSL !== false,
+      accessMode: backend.accessMode === 'direct' ? 'direct' : 'proxy', presignEnabled: !!backend.presignEnabled,
     });
   }
 
@@ -535,7 +538,7 @@ function Storage({ revision }: { revision: number }) {
         config.s3UseSSL = form.s3UseSSL;
         if (form.s3SecretKey) config.s3SecretKey = form.s3SecretKey;
       }
-      const payload = { kind: form.kind, name: form.name.trim(), config };
+      const payload = { kind: form.kind, name: form.name.trim(), config, accessMode: form.kind === 's3' ? form.accessMode : 'proxy', presignEnabled: form.kind === 's3' && form.presignEnabled };
       if (form.id) await api.adminUpdateStorageBackend(form.id, payload);
       else await api.adminCreateStorageBackend(payload);
       setForm(null);
@@ -579,6 +582,18 @@ function Storage({ revision }: { revision: number }) {
     try { setIntegrity(await api.adminStorageIntegrity()); }
     catch (err) { setResult(message(err)); }
     finally { setChecking(false); }
+  }
+
+  async function cleanupOldBackend(sourceBackendId: string, name: string) {
+    if (!await confirmDialog({
+      title: '清理旧后端副本', message: `将按迁移账本删除「${name}」上已过宽限期、当前仍有有效副本的旧对象。不会扫描未知文件，也不能撤销。`,
+      confirmText: '开始清理', danger: true,
+    })) return;
+    try {
+      const res = await api.adminCleanupOldBackend(sourceBackendId);
+      setResult(`已开始旧后端清理 ${res.job.id}`);
+      await reload();
+    } catch (err) { setResult(message(err)); }
   }
 
   async function clearServerCache() {
@@ -655,7 +670,7 @@ function Storage({ revision }: { revision: number }) {
   if (!data && !error) return <Loading />;
   if (error) return <Loading error={error} />;
   if (!data) return null;
-  const { config, stats, backends, jobs, activeId, backups, busy, restoring } = data;
+  const { config, stats, backends, jobs, activeId, backups, busy, restoring, oldCopies } = data;
   const jobRunning = jobs.some(job => job.state === 'running' || job.state === 'paused');
   const readMetrics = (config.readMetrics ?? {}) as Record<string, number>;
   return <>
@@ -672,6 +687,7 @@ function Storage({ revision }: { revision: number }) {
         <div className="admin-metric"><span>活跃上传</span><strong>{Number(config.uploadCount ?? 0)} 个会话</strong><small>预留 {formatBytes(Number(config.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(config.uploadTempBytes ?? 0))}</small></div>
         <div className="admin-metric"><span>远端下载缓存</span><strong>{formatBytes(Number(config.cacheBytes ?? 0))}</strong><small>{Number(config.cacheLimitBytes ?? 0) > 0 ? `上限 ${formatBytes(Number(config.cacheLimitBytes))}` : '已禁用'}</small><button type="button" onClick={() => void clearServerCache()}>清理缓存</button></div>
         <div className="admin-metric"><span>Range 读取</span><strong>{formatBytes(Number(readMetrics.rangeDirectBytes ?? 0))}</strong><small>直读 {Number(readMetrics.rangeDirectRequests ?? 0)} 次 · 整本 {Number(readMetrics.fullDownloads ?? 0)} 次 · 回退 {Number(readMetrics.rangeFallback ?? 0)} 次</small></div>
+        <div className="admin-metric"><span>直连 ticket</span><strong>{Number(readMetrics.ticketDirect ?? 0)} 次</strong><small>代理 {Number(readMetrics.ticketProxy ?? 0)} 次 · 预签名失败 {Number(readMetrics.ticketPresignErrors ?? 0)} 次</small></div>
         <div className="admin-metric"><span>近 14 天上传</span><strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</strong></div>
       </div>
       <div className="admin-meta">
@@ -693,7 +709,7 @@ function Storage({ revision }: { revision: number }) {
         <fieldset disabled={formBusy}>
           <label>类型<CustomSelect label="存储类型" value={form.kind} options={[
             { value: 'local', label: '本地磁盘' }, { value: 'webdav', label: 'WebDAV' }, { value: 's3', label: 'S3 兼容' },
-          ]} onChange={value => setForm({ ...form, kind: value as BackendForm['kind'] })} /></label>
+          ]} onChange={value => { const kind = value as BackendForm['kind']; setForm({ ...form, kind, accessMode: kind === 's3' ? form.accessMode : 'proxy', presignEnabled: kind === 's3' ? form.presignEnabled : false }); }} /></label>
           <label>名称<input aria-label="后端名称" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="例如：MinIO 备份" /></label>
           {form.kind === 'local' && <>
             <label>本地存储目录<input aria-label="本地存储目录" value={form.localDir} onChange={event => setForm({ ...form, localDir: event.target.value })} placeholder={String(data.config.usersRoot || '/path/to/blobs')} /></label>
@@ -712,6 +728,9 @@ function Storage({ revision }: { revision: number }) {
             <label>Access Key<input aria-label="S3 Access Key" value={form.s3AccessKey} onChange={event => setForm({ ...form, s3AccessKey: event.target.value })} /></label>
             <label>Secret Key{form.id ? '（留空保持原密钥）' : ''}<input aria-label="S3 Secret Key" type="password" autoComplete="new-password" value={form.s3SecretKey} onChange={event => setForm({ ...form, s3SecretKey: event.target.value })} /></label>
             <label className="admin-check"><input type="checkbox" checked={form.s3UseSSL} onChange={event => setForm({ ...form, s3UseSSL: event.target.checked })} /> 使用 HTTPS</label>
+            <label>客户端传输<select aria-label="S3 访问方式" value={form.accessMode} onChange={event => setForm({ ...form, accessMode: event.target.value as BackendForm['accessMode'], presignEnabled: event.target.value === 'direct' ? form.presignEnabled : false })}><option value="proxy">代理（默认）</option><option value="direct">S3 直接下载</option></select></label>
+            <label className="admin-check"><input type="checkbox" disabled={form.accessMode !== 'direct'} checked={form.presignEnabled} onChange={event => setForm({ ...form, presignEnabled: event.target.checked })} /> 开启预签名直下</label>
+            {form.accessMode === 'direct' && form.presignEnabled && <p className="muted">浏览器必须能直连 S3，bucket 需允许应用 origin 的 GET/HEAD/Range CORS；关闭后不再发放新 ticket，已发出的 URL 在 15 分钟内仍有效。</p>}
           </>}
           {formError && <p className="error-text" role="alert">{formError}</p>}
           <div className="admin-actions">
@@ -723,7 +742,7 @@ function Storage({ revision }: { revision: number }) {
       <ul className="admin-list admin-storage-list">
         {backends.map(backend => <li key={backend.id}>
           <div className="admin-line admin-backend-head">
-            <div><strong>{backend.name}</strong><small>{backend.kind.toUpperCase()} · {backendSummary(backend)}</small></div>
+            <div><strong>{backend.name}</strong><small>{backend.kind.toUpperCase()} · {backendSummary(backend)} · {backend.accessMode === 'direct' ? (backend.presignEnabled ? 'S3 直下' : 'direct（预签名关）') : '代理'}</small></div>
             <span className={`admin-badge${backend.id === activeId ? '' : ' admin-badge-muted'}`}>{backend.id === activeId ? '当前使用' : '备用'}</span>
           </div>
           <div className="admin-actions admin-backend-actions">
@@ -741,7 +760,7 @@ function Storage({ revision }: { revision: number }) {
       </div>
       {jobs.length === 0 ? <p className="admin-empty">暂无任务。</p> : <ul className="admin-list">
         {jobs.slice(0, 5).map(job => <li key={job.id}>
-          <div className="admin-line"><strong>{job.kind === 'migrate_backend' ? '迁移存储后端' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind}</strong><span>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state === 'done' ? '已完成' : job.state === 'failed' ? '失败' : '已取消'}</span></div>
+          <div className="admin-line"><strong>{job.kind === 'migrate_backend' ? '迁移存储后端' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind === 'cleanup_old_backend' ? '清理旧后端副本' : job.kind}</strong><span>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state === 'done' ? '已完成' : job.state === 'failed' ? '失败' : '已取消'}</span></div>
           <small>{job.done} / {job.total} 个文件 · {formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</small>
           {job.error && <p className="error-text">{job.error}</p>}
           <progress max={Math.max(1, job.total)} value={job.done} />
@@ -786,6 +805,23 @@ function Storage({ revision }: { revision: number }) {
           </div>
         </li>)}
       </ul>}
+    </section>
+    <section className="admin-card">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>旧后端副本</h2><small>只清理迁移账本中已过宽限期的对象，不扫描未知文件</small></div>
+        <span className="admin-badge admin-badge-muted">宽限期 {oldCopies.graceDays} 天</span>
+      </div>
+      {oldCopies.backends.length === 0 ? <p className="admin-empty">没有待处理的旧后端副本。v0.25 之前的迁移没有账本，需要人工核对。</p> : <ul className="admin-list">
+        {oldCopies.backends.map(copy => <li key={copy.backendId}>
+          <div className="admin-line admin-backend-head">
+            <div><strong>{copy.name || copy.backendId}</strong><small>{copy.kind.toUpperCase()} · 待清理 {copy.pendingCount} 个 · {formatBytes(copy.pendingBytes)}</small></div>
+            <button type="button" className="admin-danger" disabled={jobRunning || restoring || copy.eligibleCount === 0} onClick={() => void cleanupOldBackend(copy.backendId, copy.name || copy.backendId)}>清理</button>
+          </div>
+          <small>到期可清理 {copy.eligibleCount} 个 · {formatBytes(copy.eligibleBytes)}{copy.nextEligibleAt ? ` · 最近到期 ${formatDate(copy.nextEligibleAt)}` : ''}{copy.failedCount > 0 ? ` · 失败 ${copy.failedCount}` : ''}{copy.invalidatedCount > 0 ? ` · 已失效 ${copy.invalidatedCount}` : ''}</small>
+        </li>)}
+      </ul>}
+      {oldCopies.preview.length > 0 && <details className="admin-retention-preview"><summary>查看旧副本候选（{oldCopies.preview.length}）</summary><ul>{oldCopies.preview.slice(0, 20).map(copy => <li key={copy.id}>{copy.blobId} · {formatBytes(copy.size)} · {copy.state}{copy.lastError ? ` · ${copy.lastError}` : ''}</li>)}</ul></details>}
+      <p className="admin-card-note">当前版本只处理有迁移账本的旧对象；清理前会确认当前副本可用且没有引用，未知前缀不会删除。</p>
     </section>
     <AutoBackupPanel backends={backends} />
   </>;

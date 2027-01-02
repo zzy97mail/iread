@@ -159,12 +159,17 @@ func (s *Server) handleSyncSnapshot(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleClientSettings(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
+	blobMode, presign := s.cfg.DirectMode, s.cfg.PresignEnabled
+	if row, err := s.store.storageBackendRow(s.activeBackendID); err == nil && row != nil {
+		blobMode = normalizeAccessMode(row.AccessMode)
+		presign = row.PresignEnabled
+	}
 	switch r.Method {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{
 			"server": map[string]any{
-				"storage": s.cfg.StorageBackend, "blobMode": s.cfg.DirectMode,
-				"presign": s.cfg.PresignEnabled, "maxBookBytes": int64(2) << 30,
+				"storage": s.cfg.StorageBackend, "blobMode": blobMode,
+				"presign": presign, "maxBookBytes": int64(2) << 30,
 			},
 			"user": s.authUserJSON(u),
 		})

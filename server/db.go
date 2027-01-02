@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS storage_backends (
   kind TEXT NOT NULL,
   name TEXT NOT NULL,
   config_enc TEXT NOT NULL DEFAULT '',
+  access_mode TEXT NOT NULL DEFAULT 'proxy',
+  presign_enabled INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -176,10 +178,34 @@ CREATE TABLE IF NOT EXISTS upload_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_upload_sessions_user_status ON upload_sessions(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_upload_sessions_resume ON upload_sessions(user_id, kind, sha256, size, status);
+CREATE TABLE IF NOT EXISTS blob_backend_copies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  blob_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  source_backend_id TEXT NOT NULL,
+  source_key TEXT NOT NULL,
+  target_backend_id TEXT NOT NULL,
+  target_key TEXT NOT NULL,
+  migration_job_id TEXT NOT NULL DEFAULT '',
+  migrated_at INTEGER NOT NULL,
+  cleanup_after INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  last_error TEXT NOT NULL DEFAULT '',
+  cleaned_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_blob_backend_copies_source ON blob_backend_copies(source_backend_id, state, cleanup_after);
+CREATE INDEX IF NOT EXISTS idx_blob_backend_copies_blob ON blob_backend_copies(blob_id, source_backend_id, source_key);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
+	// Additive migrations for installations created before the access policy
+	// columns existed. Existing rows must default to proxy/off.
+	_, _ = s.db.Exec(`ALTER TABLE storage_backends ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'proxy'`)
+	_, _ = s.db.Exec(`ALTER TABLE storage_backends ADD COLUMN presign_enabled INTEGER NOT NULL DEFAULT 0`)
 	// stamp schema version
 	_, _ = s.db.Exec(`INSERT INTO settings(key,value) VALUES('schema_version','1') ON CONFLICT(key) DO NOTHING`)
 	return nil

@@ -201,3 +201,21 @@ func TestStorageMigrationFailureKeepsActive(t *testing.T) {
 		t.Fatalf("blob backend changed on failure: %q", backendID)
 	}
 }
+
+func TestStorageBackendAccessPolicyValidation(t *testing.T) {
+	if err := validateBackendAccess("local", "direct", false); err == nil {
+		t.Fatal("local direct should be rejected")
+	}
+	if err := validateBackendAccess("webdav", "proxy", true); err == nil {
+		t.Fatal("webdav presign should be rejected")
+	}
+	if err := validateBackendAccess("s3", "proxy", true); err == nil {
+		t.Fatal("s3 presign without direct should be rejected")
+	}
+	if err := validateBackendAccess("s3", "direct", true); err != nil {
+		t.Fatalf("s3 direct+presign: %v", err)
+	}
+	if normalizeAccessMode("direct") != "direct" || normalizeAccessMode("") != "proxy" {
+		t.Fatal("access mode normalization changed")
+	}
+}

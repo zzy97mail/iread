@@ -19,12 +19,37 @@ import (
 )
 
 type storageBackendRow struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	ConfigEnc string `json:"-"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	ConfigEnc      string `json:"-"`
+	AccessMode     string `json:"accessMode"`
+	PresignEnabled bool   `json:"presignEnabled"`
+	CreatedAt      int64  `json:"createdAt"`
+	UpdatedAt      int64  `json:"updatedAt"`
+}
+
+func normalizeAccessMode(value string) string {
+	if strings.EqualFold(strings.TrimSpace(value), "direct") {
+		return "direct"
+	}
+	return "proxy"
+}
+
+func validateBackendAccess(kind, accessMode string, presignEnabled bool) error {
+	accessMode = normalizeAccessMode(accessMode)
+	if kind != "s3" {
+		if accessMode == "direct" {
+			return errors.New("当前版本仅支持 S3 直接下载")
+		}
+		if presignEnabled {
+			return errors.New("只有 S3 后端支持预签名")
+		}
+	}
+	if presignEnabled && accessMode != "direct" {
+		return errors.New("开启预签名前需要先将访问方式设为 direct")
+	}
+	return nil
 }
 
 func normalizeStorageKind(kind string) string {
@@ -133,7 +158,7 @@ func decryptStorageConfig(key []byte, value string) (StorageBackendConfig, error
 }
 
 func (s *Store) storageBackendRows() ([]storageBackendRow, error) {
-	rows, err := s.db.Query(`SELECT id,kind,name,config_enc,created_at,updated_at FROM storage_backends ORDER BY created_at,id`)
+	rows, err := s.db.Query(`SELECT id,kind,name,config_enc,access_mode,presign_enabled,created_at,updated_at FROM storage_backends ORDER BY created_at,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +166,7 @@ func (s *Store) storageBackendRows() ([]storageBackendRow, error) {
 	out := []storageBackendRow{}
 	for rows.Next() {
 		var row storageBackendRow
-		if err := rows.Scan(&row.ID, &row.Kind, &row.Name, &row.ConfigEnc, &row.CreatedAt, &row.UpdatedAt); err != nil {
+		if err := rows.Scan(&row.ID, &row.Kind, &row.Name, &row.ConfigEnc, &row.AccessMode, &row.PresignEnabled, &row.CreatedAt, &row.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
@@ -151,8 +176,8 @@ func (s *Store) storageBackendRows() ([]storageBackendRow, error) {
 
 func (s *Store) storageBackendRow(id string) (*storageBackendRow, error) {
 	var row storageBackendRow
-	err := s.db.QueryRow(`SELECT id,kind,name,config_enc,created_at,updated_at FROM storage_backends WHERE id=?`, id).
-		Scan(&row.ID, &row.Kind, &row.Name, &row.ConfigEnc, &row.CreatedAt, &row.UpdatedAt)
+	err := s.db.QueryRow(`SELECT id,kind,name,config_enc,access_mode,presign_enabled,created_at,updated_at FROM storage_backends WHERE id=?`, id).
+		Scan(&row.ID, &row.Kind, &row.Name, &row.ConfigEnc, &row.AccessMode, &row.PresignEnabled, &row.CreatedAt, &row.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -163,14 +188,17 @@ func (s *Store) storageBackendRow(id string) (*storageBackendRow, error) {
 }
 
 func (s *Store) insertStorageBackend(row storageBackendRow) error {
-	_, err := s.db.Exec(`INSERT INTO storage_backends(id,kind,name,config_enc,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
-		row.ID, row.Kind, row.Name, row.ConfigEnc, row.CreatedAt, row.UpdatedAt)
+	if row.AccessMode == "" {
+		row.AccessMode = "proxy"
+	}
+	_, err := s.db.Exec(`INSERT INTO storage_backends(id,kind,name,config_enc,access_mode,presign_enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+		row.ID, row.Kind, row.Name, row.ConfigEnc, normalizeAccessMode(row.AccessMode), row.PresignEnabled, row.CreatedAt, row.UpdatedAt)
 	return err
 }
 
 func (s *Store) updateStorageBackend(row storageBackendRow) error {
-	_, err := s.db.Exec(`UPDATE storage_backends SET kind=?,name=?,config_enc=?,updated_at=? WHERE id=?`,
-		row.Kind, row.Name, row.ConfigEnc, row.UpdatedAt, row.ID)
+	_, err := s.db.Exec(`UPDATE storage_backends SET kind=?,name=?,config_enc=?,access_mode=?,presign_enabled=?,updated_at=? WHERE id=?`,
+		row.Kind, row.Name, row.ConfigEnc, normalizeAccessMode(row.AccessMode), row.PresignEnabled, row.UpdatedAt, row.ID)
 	return err
 }
 
@@ -210,7 +238,16 @@ func (s *Server) initStorageBackends(userRoot string) error {
 			name = "S3"
 		}
 		now := time.Now().UnixMilli()
-		row := storageBackendRow{ID: id, Kind: kind, Name: name, ConfigEnc: enc, CreatedAt: now, UpdatedAt: now}
+		accessMode := "proxy"
+		presignEnabled := false
+		if kind == "s3" {
+			accessMode = normalizeAccessMode(s.cfg.DirectMode)
+			presignEnabled = s.cfg.PresignEnabled
+			if presignEnabled && accessMode == "proxy" {
+				accessMode = "direct"
+			}
+		}
+		row := storageBackendRow{ID: id, Kind: kind, Name: name, ConfigEnc: enc, AccessMode: accessMode, PresignEnabled: presignEnabled, CreatedAt: now, UpdatedAt: now}
 		if err := s.store.insertStorageBackend(row); err != nil {
 			return err
 		}
@@ -247,6 +284,7 @@ func (s *Server) initStorageBackends(userRoot string) error {
 	}
 	s.blobs = be
 	s.activeBackendID = active.ID
+	_ = s.store.invalidateBackendCopiesForActive(active.ID)
 	if s.blobPool == nil {
 		s.blobPool = map[string]BlobBackend{}
 	}
@@ -265,6 +303,7 @@ func (s *Server) storageBackendPublic(row storageBackendRow, active bool) (map[s
 	}
 	return map[string]any{
 		"id": row.ID, "kind": row.Kind, "name": row.Name, "active": active,
+		"accessMode": normalizeAccessMode(row.AccessMode), "presignEnabled": row.PresignEnabled,
 		"createdAt": row.CreatedAt, "updatedAt": row.UpdatedAt,
 		"config": map[string]any{
 			"localDir": cfg.LocalDir, "localDirEffective": effectiveLocalDir(cfg, s.files.Root()),
@@ -276,16 +315,18 @@ func (s *Server) storageBackendPublic(row storageBackendRow, active bool) (map[s
 	}, nil
 }
 
-func storageBackendInput(r *http.Request) (StorageBackendConfig, string, string, error) {
+func storageBackendInput(r *http.Request) (StorageBackendConfig, string, string, string, *bool, error) {
 	var req struct {
-		Kind   string               `json:"kind"`
-		Name   string               `json:"name"`
-		Config StorageBackendConfig `json:"config"`
+		Kind           string               `json:"kind"`
+		Name           string               `json:"name"`
+		Config         StorageBackendConfig `json:"config"`
+		AccessMode     string               `json:"accessMode"`
+		PresignEnabled *bool                `json:"presignEnabled"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		return StorageBackendConfig{}, "", "", err
+		return StorageBackendConfig{}, "", "", "", nil, err
 	}
-	return req.Config, normalizeStorageKind(req.Kind), strings.TrimSpace(req.Name), nil
+	return req.Config, normalizeStorageKind(req.Kind), strings.TrimSpace(req.Name), req.AccessMode, req.PresignEnabled, nil
 }
 
 func (s *Server) testStorageBackend(kind string, cfg StorageBackendConfig) error {
@@ -372,13 +413,19 @@ func (s *Server) handleStorageBackends(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能修改后端")
 			return
 		}
-		cfg, kind, name, err := storageBackendInput(r)
+		cfg, kind, name, accessInput, presignInput, err := storageBackendInput(r)
 		if err != nil || kind == "" {
 			writeErr(w, http.StatusBadRequest, "bad_request", "请填写有效的存储类型")
 			return
 		}
 		if name == "" {
 			name = kind
+		}
+		accessMode := normalizeAccessMode(accessInput)
+		presignEnabled := presignInput != nil && *presignInput
+		if err := validateBackendAccess(kind, accessMode, presignEnabled); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
 		}
 		cfg, err = normalizeBackendConfig(kind, cfg)
 		if err != nil {
@@ -401,7 +448,7 @@ func (s *Server) handleStorageBackends(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		now := time.Now().UnixMilli()
-		row := storageBackendRow{ID: "be_" + randomHex(10), Kind: kind, Name: name, ConfigEnc: enc, CreatedAt: now, UpdatedAt: now}
+		row := storageBackendRow{ID: "be_" + randomHex(10), Kind: kind, Name: name, ConfigEnc: enc, AccessMode: accessMode, PresignEnabled: presignEnabled, CreatedAt: now, UpdatedAt: now}
 		if err := s.store.insertStorageBackend(row); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "保存存储后端失败")
 			return
@@ -488,6 +535,7 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 		}
 		s.blobs = be
 		s.activeBackendID = row.ID
+		_ = s.store.invalidateBackendCopiesForActive(row.ID)
 		if s.blobPool == nil {
 			s.blobPool = map[string]BlobBackend{}
 		}
@@ -512,13 +560,25 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusServiceUnavailable, "storage_busy", "存储迁移或备份进行中，暂时不能修改后端")
 			return
 		}
-		cfg, kind, name, err := storageBackendInput(r)
+		cfg, kind, name, accessInput, presignInput, err := storageBackendInput(r)
 		if err != nil || kind == "" {
 			writeErr(w, http.StatusBadRequest, "bad_request", "请填写有效的存储类型")
 			return
 		}
 		if name == "" {
 			name = row.Name
+		}
+		accessMode := row.AccessMode
+		if accessInput != "" {
+			accessMode = normalizeAccessMode(accessInput)
+		}
+		presignEnabled := row.PresignEnabled
+		if presignInput != nil {
+			presignEnabled = *presignInput
+		}
+		if err := validateBackendAccess(kind, accessMode, presignEnabled); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
 		}
 		blobCount := s.storageBackendBlobCount(row.ID)
 		if kind != row.Kind && blobCount > 0 {
@@ -558,7 +618,7 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusInternalServerError, "config_error", "无法保存存储配置")
 			return
 		}
-		row.Kind, row.Name, row.ConfigEnc, row.UpdatedAt = kind, name, enc, time.Now().UnixMilli()
+		row.Kind, row.Name, row.ConfigEnc, row.AccessMode, row.PresignEnabled, row.UpdatedAt = kind, name, enc, normalizeAccessMode(accessMode), presignEnabled, time.Now().UnixMilli()
 		if err := s.store.updateStorageBackend(*row); err != nil {
 			writeErr(w, http.StatusInternalServerError, "db_error", "保存存储后端失败")
 			return
@@ -593,6 +653,13 @@ func (s *Server) handleStorageBackendByID(w http.ResponseWriter, r *http.Request
 		}
 		if s.storageBackendBlobCount(row.ID) > 0 {
 			writeErr(w, http.StatusConflict, "in_use", "已有文件使用此存储后端")
+			return
+		}
+		var oldCopies int
+		_ = s.store.db.QueryRow(`SELECT COUNT(*) FROM blob_backend_copies WHERE (source_backend_id=? OR target_backend_id=?) AND state IN (?,?)`,
+			row.ID, row.ID, oldBackendCopyPending, oldBackendCopyFailed).Scan(&oldCopies)
+		if oldCopies > 0 {
+			writeErr(w, http.StatusConflict, "in_use", "仍有旧后端副本账本引用此存储后端")
 			return
 		}
 		var openSessions int

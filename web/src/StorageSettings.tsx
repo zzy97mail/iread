@@ -124,7 +124,7 @@ export function StorageSettings({ isAdmin, notify }: { isAdmin: boolean; notify:
     {data.jobs.length > 0 && <div className="settings-card">
       <h3>存储任务</h3>
       <ul className="storage-folders">
-        {data.jobs.map(job => <li key={job.id}><span>{job.kind === 'migrate_backend' ? '存储后端迁移' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind}<small>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state}</small></span><strong>{job.done} / {job.total}</strong></li>)}
+        {data.jobs.map(job => <li key={job.id}><span>{job.kind === 'migrate_backend' ? '存储后端迁移' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind === 'cleanup_old_backend' ? '清理旧后端副本' : job.kind}<small>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state}</small></span><strong>{job.done} / {job.total}</strong></li>)}
       </ul>
     </div>}
     {isAdmin && <div className="settings-card">
