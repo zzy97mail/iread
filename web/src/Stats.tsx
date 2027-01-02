@@ -18,8 +18,6 @@ const minute = 60;
 const compactDuration = (seconds: number) => formatDuration(seconds).replace(/\s+/g, '');
 const compactCount = (chars: number) => `${formatCount(chars)}字`.replace(/\s+/g, '');
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
-const ranges = { all: '全部', month: '按月', day: '按日' };
-type Range = keyof typeof ranges;
 type SummaryScope = 'day' | 'month' | 'year' | 'all';
 const STATS_MODULES = [
   { key: 'summary', label: '阅读总览', hint: '12 项核心阅读指标' },
@@ -523,7 +521,6 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState(() => dayKey());
   const [selected, setSelected] = useState(today);
-  const [range, setRange] = useState<Range>('all');
   const [summaryScope, setSummaryScope] = useState<SummaryScope>('all');
   const [detailId, setDetailId] = useState('');
   const [reportYear, setReportYear] = useState<number | null>(null);
@@ -582,20 +579,34 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const summaryScopeLabel = summaryScope === 'all' ? '全部记录'
     : summaryScope === 'year' ? `${selected.slice(0, 4)} 年`
       : summaryScope === 'month' ? `${selected.slice(0, 4)} 年 ${Number(selected.slice(5, 7))} 月` : selected;
+  const dayScope = summaryScope === 'day';
+  const showTrend = summaryScope === 'year';
+  const showHeatmap = summaryScope === 'year';
+  const showCalendar = summaryScope === 'month';
+  const showDaily = summaryScope !== 'day';
+  const showWeekday = summaryScope !== 'day';
+  const showRhythm = summaryScope !== 'day';
+  const showStatus = summaryScope === 'all';
   const bookMap = new Map(books.map(book => [book.id, book]));
   const collectionNames = new Map(data.collections.map(collection => [collection.id, collection.name]));
   const progressMap = new Map(data.progress.filter(progress => !progress.deleted).map(progress => [progress.bookId, progress.fraction]));
-  const validSessions = data.sessions.filter(session => !session.deleted && Number.isFinite(session.activeSeconds) && session.activeSeconds > 0);
+  const validSessions = summarySessions.filter(session => !session.deleted && Number.isFinite(session.activeSeconds) && session.activeSeconds > 0);
   const finishedBooks = shelf.filter(book => book.status === 'finished' || (progressMap.get(book.id) ?? 0) >= .995);
-  const summaryFinished = summaryScope === 'all' ? finishedBooks.length : finishedBooks.filter(book => summaryStats.all.books.has(book.id)).length;
-  const readingCandidates = shelf.filter(book => !finishedBooks.includes(book) && (book.status === 'reading' || (progressMap.get(book.id) ?? 0) > 0));
+  const scopedFinishedBooks = finishedBooks.filter(book => {
+    if (summaryScope === 'all') return true;
+    const finishedAt = book.finishedAt ?? book.lastOpenedAt ?? book.updatedAt;
+    return Number.isFinite(finishedAt) && scopeMatch(dayKey(finishedAt));
+  });
+  const summaryFinished = scopedFinishedBooks.length;
+  const readingCandidates = shelf.filter(book => !finishedBooks.includes(book) && (book.status === 'reading' || (progressMap.get(book.id) ?? 0) > 0))
+    .filter(book => summaryScope === 'all' || summaryStats.all.books.has(book.id));
   const readingBooks = readingCandidates.sort((a, b) => (b.lastOpenedAt || b.addedAt) - (a.lastOpenedAt || a.addedAt)).slice(0, 8);
   const readingCount = readingCandidates.length;
   const statusOptions: [Book['status'] | 'want', string][] = [['want', '想读'], ['reading', '在读'], ['finished', '已读'], ['shelved', '搁置'], ['dropped', '弃读']];
   const statusRows = statusOptions.map(([key, label]) => ({ key, label, count: shelf.filter(book => (book.status || 'want') === key).length }));
   const statusTotal = Math.max(1, shelf.length);
   const prefWeights = new Map<string, number>();
-  for (const [id, item] of all.books) {
+  for (const [id, item] of summaryStats.all.books) {
     const book = bookMap.get(id);
     if (!book) continue;
     const category = (book.collectionId && collectionNames.get(book.collectionId)) || book.tags?.[0] || '未分类';
@@ -605,30 +616,32 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const preferences = [...prefWeights].sort(([, a], [, b]) => b - a).slice(0, 5)
     .map(([name, seconds]) => ({ name, seconds, percent: seconds / prefTotal * 100 }));
   const authorWeights = new Map<string, number>();
-  for (const [id, item] of all.books) {
+  for (const [id, item] of summaryStats.all.books) {
     const author = bookAuthor(bookMap.get(id));
     authorWeights.set(author, (authorWeights.get(author) ?? 0) + item.seconds);
   }
   const authorTotal = Math.max(1, [...authorWeights.values()].reduce((sum, value) => sum + value, 0));
   const authors = [...authorWeights].sort(([, a], [, b]) => b - a).slice(0, 14)
     .map(([name, seconds]) => ({ name, seconds, share: seconds / authorTotal }));
-  const yearTrend = buildYearReport(data.sessions, dates, currentYear);
-  const longest = longestStreak(days);
+  const selectedYear = Number(selected.slice(0, 4));
+  const yearTrend = buildYearReport(summarySessions, summaryStats.dates, selectedYear);
+  const longest = summaryLongest;
   const todaySeconds = dates.get(today)?.seconds ?? 0;
   const averageDay = days.size ? all.seconds / days.size : 0;
-  const averageSession = validSessions.length ? all.seconds / validSessions.length : 0;
-  const averageStart = averageStartHour(data.sessions);
-  const nightSeconds = hours.slice(22).reduce((sum, value) => sum + value, 0) + hours.slice(0, 6).reduce((sum, value) => sum + value, 0);
-  const nightShare = all.seconds ? nightSeconds / all.seconds * 100 : 0;
-  const peakHour = hours.indexOf(Math.max(...hours));
+  const averageSession = validSessions.length ? summaryStats.all.seconds / validSessions.length : 0;
+  const averageStart = averageStartHour(summarySessions);
+  const scopedHours = summaryStats.hours;
+  const nightSeconds = scopedHours.slice(22).reduce((sum, value) => sum + value, 0) + scopedHours.slice(0, 6).reduce((sum, value) => sum + value, 0);
+  const nightShare = summaryStats.all.seconds ? nightSeconds / summaryStats.all.seconds * 100 : 0;
+  const peakHour = scopedHours.indexOf(Math.max(...scopedHours));
   const dayparts = [
-    { label: '凌晨', values: hours.slice(0, 6) },
-    { label: '上午', values: hours.slice(6, 12) },
-    { label: '下午', values: hours.slice(12, 18) },
-    { label: '晚上', values: hours.slice(18, 24) },
+    { label: '凌晨', values: scopedHours.slice(0, 6) },
+    { label: '上午', values: scopedHours.slice(6, 12) },
+    { label: '下午', values: scopedHours.slice(12, 18) },
+    { label: '晚上', values: scopedHours.slice(18, 24) },
   ].map(part => ({ label: part.label, seconds: part.values.reduce((sum, value) => sum + value, 0) }));
   const daypartTotal = Math.max(1, dayparts.reduce((sum, part) => sum + part.seconds, 0));
-  const activeDaySeconds = [...days].map(key => dates.get(key)?.seconds ?? 0);
+  const activeDaySeconds = [...summaryStats.days].map(key => summaryStats.dates.get(key)?.seconds ?? 0);
   const dailyBuckets = [
     { label: '<30分', test: (value: number) => value < 1800 },
     { label: '30-60分', test: (value: number) => value >= 1800 && value < 3600 },
@@ -636,10 +649,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     { label: '2-3小时', test: (value: number) => value >= 7200 && value < 10800 },
     { label: '3小时+', test: (value: number) => value >= 10800 },
   ].map(bucket => ({ label: bucket.label, count: activeDaySeconds.filter(bucket.test).length }));
-  const peakWeekday = weekdaySeconds.indexOf(Math.max(...weekdaySeconds));
-  const workdayAverage = weekdaySeconds.slice(0, 5).reduce((sum, value) => sum + value, 0) / 5;
-  const weekendAverage = weekdaySeconds.slice(5).reduce((sum, value) => sum + value, 0) / 2;
-  const weekShare = weekdaySeconds.reduce((sum, value) => sum + value, 0) ? weekdaySeconds[peakWeekday] / weekdaySeconds.reduce((sum, value) => sum + value, 0) * 100 : 0;
+  const scopedWeekday = summaryStats.weekdaySeconds;
+  const peakWeekday = scopedWeekday.indexOf(Math.max(...scopedWeekday));
+  const workdayAverage = scopedWeekday.slice(0, 5).reduce((sum, value) => sum + value, 0) / 5;
+  const weekendAverage = scopedWeekday.slice(5).reduce((sum, value) => sum + value, 0) / 2;
+  const weekShare = scopedWeekday.reduce((sum, value) => sum + value, 0) ? scopedWeekday[peakWeekday] / scopedWeekday.reduce((sum, value) => sum + value, 0) * 100 : 0;
   const progressValues = shelf.map(book => progressMap.get(book.id) ?? 0).filter(value => value > 0);
   const averageProgress = progressValues.length ? progressValues.reduce((sum, value) => sum + value, 0) / progressValues.length * 100 : 0;
   const monday = shiftDate(today, -(new Date().getDay() + 6) % 7);
@@ -649,10 +663,10 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const offset = (new Date(year, month - 1, 1).getDay() + 6) % 7;
   const length = new Date(year, month, 0).getDate();
   const monthLabel = `${year} 年 ${month} 月`;
-  const label = range === 'day' ? `${monthLabel} ${day} 日` : range === 'month' ? monthLabel : '全部记录';
-  const current = range === 'all' ? all : dates.get(range === 'month' ? monthKey : selected) ?? period();
-  const hourBuckets = Array.from({ length: 6 }, (_, index) => hours.slice(index * 4, index * 4 + 4).reduce((sum, value) => sum + value, 0));
-  const detail = detailId ? all.books.get(detailId) : undefined;
+  const label = summaryScopeLabel;
+  const current = summaryStats.all;
+  const hourBuckets = Array.from({ length: 6 }, (_, index) => scopedHours.slice(index * 4, index * 4 + 4).reduce((sum, value) => sum + value, 0));
+  const detail = detailId ? summaryStats.all.books.get(detailId) : undefined;
   const detailBook = books.find(book => book.id === detailId);
   const detailTitle = detailBook?.title || '书架外的书籍';
   const detailFixed = detailBook?.format === 'pdf' || detailBook?.format === 'cbz';
@@ -666,12 +680,12 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       seconds: book.seconds,
       color: bookColor(bookId),
     })) : [];
-  const selectedDayBooks = dayBookRows(dates.get(selected)).slice(0, 6);
+  const selectedDayBooks = dayBookRows(summaryStats.dates.get(selected)).slice(0, 6);
   const selectedDayMax = Math.max(...selectedDayBooks.map(book => book.seconds), 1);
   const calendarLaneBooks = (() => {
     const rows = new Map<string, { bookId: string; title: string; color: string; seconds: number }>();
     for (let dayNumber = 1; dayNumber <= length; dayNumber++) {
-      const item = dates.get(`${monthKey}-${String(dayNumber).padStart(2, '0')}`);
+      const item = summaryStats.dates.get(`${monthKey}-${String(dayNumber).padStart(2, '0')}`);
       if (!item) continue;
       for (const [bookId, book] of item.books) {
         if (book.seconds <= 0) continue;
@@ -761,11 +775,10 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   function moveMonth(delta: number) {
     const key = dayKey(new Date(year, month - 1 + delta, 1).getTime());
     setSelected(key.slice(0, 7) === today.slice(0, 7) ? today : key);
-    setRange('month');
+    setSummaryScope('month');
   }
   function showDay(key: string) {
     setSelected(key);
-    setRange('day');
   }
   function exportCsv() {
     const lines = ['date,activeSeconds,minutes,notes,chars,dailyGoalMinutes,weeklyGoalDays,yearlyGoalBooks'];
@@ -819,7 +832,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     const totalMinutes = Math.round(averageStart * 60);
     return `${String(Math.floor(totalMinutes / 60) % 24).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
   })();
-  const peakHourLabel = all.seconds > 0 && peakHour >= 0 ? `${String(peakHour).padStart(2, '0')}:00` : '—';
+  const peakHourLabel = summaryStats.all.seconds > 0 && peakHour >= 0 ? `${String(peakHour).padStart(2, '0')}:00` : '—';
 
   return <section className="page-content reading-stats">
     <div className="page-heading"><div><h1>阅读统计</h1><p className="rs-subtitle">阅读数据截至 {today}</p></div>
@@ -837,25 +850,29 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     </div>
     {failed && <p role="alert">无法更新统计，当前显示上次读取的记录。</p>}
 
+    <div className="rs-scope-bar">
+      <div className="rs-scope-tabs" role="group" aria-label="统计时间范围">
+        {([['day', '日'], ['month', '月'], ['year', '年'], ['all', '总']] as const).map(([key, label]) =>
+          <button key={key} type="button" aria-pressed={summaryScope === key} onClick={() => setSummaryScope(key)}>{label}</button>)}
+      </div>
+      <span className="rs-scope-label">{summaryScopeLabel}</span>
+    </div>
+
     <section className="rs-summary" aria-label="阅读总览" hidden={!visibleModules.summary}>
       <div className="rs-summary-head">
         <div><h2>阅读总览</h2><small>{summaryScopeLabel}</small></div>
-        <div className="rs-scope-tabs" role="group" aria-label="阅读总览范围">
-          {([['day', '日'], ['month', '月'], ['year', '年'], ['all', '总']] as const).map(([key, label]) =>
-            <button key={key} type="button" aria-pressed={summaryScope === key} onClick={() => setSummaryScope(key)}>{label}</button>)}
-        </div>
       </div>
       <div className="rs-cards">
         <div className="rs-card rs-total">
           <span>{summaryScope === 'all' ? '累计阅读时长' : '阅读时长'}</span><strong title={`${summaryStats.all.seconds} 秒`}>{compactDuration(summaryStats.all.seconds)}</strong>
           <small>{summaryScope === 'day' ? summaryScopeLabel : `今日 ${formatDuration(todaySeconds)} · 本周 ${formatDuration(week)}`}</small>
         </div>
-        <div className="rs-card">
+        {!dayScope && <div className="rs-card">
           <span>阅读天数</span><strong>{summaryStats.days.size} 天</strong>
           <small>连续阅读 {streak(summaryStats.days, today)} 天</small>
-        </div>
+        </div>}
         <div className="rs-card">
-          <span>累计阅读书籍</span><strong>{summaryStats.read} 本</strong>
+          <span>{summaryScope === 'all' ? '累计阅读书籍' : '阅读书籍'}</span><strong>{summaryStats.read} 本</strong>
           <small>书架 {shelf.length} · 已读 {summaryFinished}</small>
         </div>
         <div className="rs-card">
@@ -870,22 +887,22 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
           <span>阅读速度</span><strong>{summaryStats.speed == null ? '—' : `${summaryStats.speed}字/分`}</strong>
           <small>已读字数÷阅读时长</small>
         </div>
-        <div className="rs-card">
-          <span>{summaryScope === 'day' ? '当日阅读' : '今日阅读'}</span><strong>{compactDuration(summaryScope === 'day' ? summaryStats.all.seconds : todaySeconds)}</strong>
-          <small>{summaryScope === 'day' ? summaryScopeLabel : `本周累计 ${formatDuration(week)}`}</small>
-        </div>
-        <div className="rs-card">
+        {!dayScope && <div className="rs-card">
+          <span>今日阅读</span><strong>{compactDuration(todaySeconds)}</strong>
+          <small>本周累计 {formatDuration(week)}</small>
+        </div>}
+        {!dayScope && <div className="rs-card">
           <span>日均阅读</span><strong>{compactDuration(summaryAverageDay)}</strong>
           <small>按阅读天数计算</small>
-        </div>
-        <div className="rs-card">
+        </div>}
+        {!dayScope && <div className="rs-card">
           <span>连续阅读</span><strong>{streak(summaryStats.days, today)} 天</strong>
           <small>最长连续 {summaryLongest} 天</small>
-        </div>
-        <div className="rs-card">
+        </div>}
+        {!dayScope && <div className="rs-card">
           <span>最长连续</span><strong>{summaryLongest} 天</strong>
           <small>{summaryScope === 'all' ? '全部阅读记录' : summaryScopeLabel}</small>
-        </div>
+        </div>}
         <div className="rs-card">
           <span>读完书籍</span><strong>{summaryFinished} 本</strong>
           <small>书架已读状态</small>
@@ -901,9 +918,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <ReadingGoals goals={goals} sessions={data.sessions} books={books} onSetup={onOpenSettings} />
     </section>
 
-    <section className="rs-panel rs-trend-panel" aria-label="阅读时间趋势" hidden={!visibleModules.trend}>
-      <div className="rs-row"><div><h2>阅读时间趋势</h2><small>{currentYear} 年每月阅读时长</small></div><span className="rs-pill">{currentYear}</span></div>
-      <HabitBars values={yearTrend.monthly} labels={['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']} caption={`${currentYear} 年每月阅读时长`} />
+    <section className="rs-panel rs-trend-panel" aria-label="阅读时间趋势" hidden={!visibleModules.trend || !showTrend}>
+      <div className="rs-row"><div><h2>阅读时间趋势</h2><small>{selectedYear} 年每月阅读时长</small></div><span className="rs-pill">{selectedYear}</span></div>
+      <HabitBars values={yearTrend.monthly} labels={['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']} caption={`${selectedYear} 年每月阅读时长`} />
       <p className="rs-caption">年度累计 {formatDuration(yearTrend.seconds)} · 阅读 {yearTrend.days} 天 · 最长连续 {yearTrend.longest} 天</p>
     </section>
 
@@ -933,11 +950,8 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
 
     <section className="rs-panel rs-ranking-panel" aria-label="阅读时长排行" hidden={!visibleModules.ranking}>
       <div className="rs-row"><h2>阅读时长排行榜</h2>
-        <div className="rs-ranges" role="group" aria-label="排行范围">
-          {(Object.keys(ranges) as Range[]).map(key => <button key={key} aria-pressed={range === key} onClick={() => setRange(key)}>{ranges[key]}</button>)}
-        </div>
       </div>
-      <p className="rs-overview" aria-live="polite">{label} · {formatDuration(current.seconds)} · {range === 'all' ? '笔记' : '新增笔记'} {current.notes} 条</p>
+      <p className="rs-overview" aria-live="polite">{label} · {formatDuration(current.seconds)} · {summaryScope === 'all' ? '笔记' : '新增笔记'} {current.notes} 条</p>
       <Ranking key={label} period={current} books={books} onDetail={id => setDetailId(id === detailId ? '' : id)} />
     </section>
 
@@ -958,7 +972,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
 
     <section className="rs-panel rs-hours-panel" aria-label="阅读时段" hidden={!visibleModules.hours}>
       <div className="rs-row"><div><h2>阅读时段</h2><small>全天 24 小时阅读分布</small></div><span className="rs-pill">24H</span></div>
-      <HabitBars values={hours} labels={Array.from({ length: 24 }, (_, index) => index % 4 === 0 ? String(index) : '')} caption="按一天中的小时统计阅读时长" />
+      <HabitBars values={scopedHours} labels={Array.from({ length: 24 }, (_, index) => index % 4 === 0 ? String(index) : '')} caption="按一天中的小时统计阅读时长" />
       <div className="rs-mini-metrics">
         <div><span>最常阅读</span><strong>{peakHourLabel}</strong></div>
         <div><span>平均时长</span><strong>{compactDuration(averageSession)}</strong></div>
@@ -982,15 +996,15 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       </div>
     </section>
 
-    <section className="rs-panel rs-heatmap-panel" aria-label="阅读热力图" hidden={!visibleModules.heatmap}>
-      <div className="rs-row"><div><h2>阅读热力图</h2><small>{currentYear} 年阅读足迹</small></div><span className="rs-pill">{currentYear}</span></div>
-      <YearHeatmap dates={dates} year={currentYear} today={today} dailyGoalSeconds={dailyGoalSeconds} />
+    <section className="rs-panel rs-heatmap-panel" aria-label="阅读热力图" hidden={!visibleModules.heatmap || !showHeatmap}>
+      <div className="rs-row"><div><h2>阅读热力图</h2><small>{selectedYear} 年阅读足迹</small></div><span className="rs-pill">{selectedYear}</span></div>
+      <YearHeatmap dates={summaryStats.dates} year={selectedYear} today={today} dailyGoalSeconds={dailyGoalSeconds} />
       <p className="rs-caption">每个小格代表一天。颜色越深，阅读时间越长。{dailyGoalSeconds > 0 ? '带描边的日期完成了每日目标。' : ''}</p>
     </section>
 
     <section className="rs-panel rs-books-panel" aria-label="读完的书" hidden={!visibleModules.finished}>
-      <div className="rs-row"><div><h2>读完的书</h2><small>{finishedBooks.length} 本已读完</small></div></div>
-      <BookGrid books={finishedBooks.slice(0, 12)} progress={progressMap} empty="还没有读完的书，继续读下去吧。" />
+      <div className="rs-row"><div><h2>读完的书</h2><small>{scopedFinishedBooks.length} 本已读完</small></div></div>
+      <BookGrid books={scopedFinishedBooks.slice(0, 12)} progress={progressMap} empty="还没有读完的书，继续读下去吧。" />
     </section>
 
     <section className="rs-panel rs-books-panel" aria-label="在读的书" hidden={!visibleModules.reading}>
@@ -998,8 +1012,8 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <BookGrid books={readingBooks} progress={progressMap} empty="还没有标记为在读的书籍。" />
     </section>
 
-    <div className={`rs-two-col${visibleModules.status && visibleModules.daily ? '' : ' is-single'}`} hidden={!visibleModules.status && !visibleModules.daily}>
-      <section className="rs-panel rs-status-panel" aria-label="书籍状态" hidden={!visibleModules.status}>
+    <div className={`rs-two-col${(visibleModules.status && showStatus) && (visibleModules.daily && showDaily) ? '' : ' is-single'}`} hidden={(!visibleModules.status || !showStatus) && (!visibleModules.daily || !showDaily)}>
+      <section className="rs-panel rs-status-panel" aria-label="书籍状态" hidden={!visibleModules.status || !showStatus}>
         <div className="rs-row"><div><h2>书籍状态</h2><small>书架共 {shelf.length} 本</small></div><span className="rs-pill">平均 {Math.round(averageProgress)}%</span></div>
         <div className="rs-stack-bar rs-status-bar" role="img" aria-label="书籍阅读状态占比">
           {statusRows.map((row, index) => <span key={row.key} className={`rs-status-seg is-${index}`}
@@ -1010,51 +1024,51 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
             <span className={`rs-legend-dot is-${index}`} /><span>{row.label}</span><strong>{row.count} 本</strong>
           </div>)}
         </div>
-        <p className="rs-caption">平均阅读进度 {Math.round(averageProgress)}% · 共 {finishedBooks.length} 本已读完</p>
+        <p className="rs-caption">平均阅读进度 {Math.round(averageProgress)}% · 共 {scopedFinishedBooks.length} 本已读完</p>
       </section>
 
-      <section className="rs-panel rs-daily-panel" aria-label="单日时长分布" hidden={!visibleModules.daily}>
-        <div className="rs-row"><div><h2>单日时长分布</h2><small>按 {days.size} 个阅读日</small></div></div>
+      <section className="rs-panel rs-daily-panel" aria-label="单日时长分布" hidden={!visibleModules.daily || !showDaily}>
+        <div className="rs-row"><div><h2>单日时长分布</h2><small>按 {summaryStats.days.size} 个阅读日</small></div></div>
         <ValueBars values={dailyBuckets.map(bucket => bucket.count)} labels={dailyBuckets.map(bucket => bucket.label)}
           caption="按单日阅读时长分布" formatValue={value => `${value}天`} />
         <p className="rs-caption">只统计当天累计阅读满 1 分钟的日子。</p>
       </section>
     </div>
 
-    <section className="rs-panel rs-weekday-panel" aria-label="星期分布" hidden={!visibleModules.weekday}>
+    <section className="rs-panel rs-weekday-panel" aria-label="星期分布" hidden={!visibleModules.weekday || !showWeekday}>
       <div className="rs-row"><h2>星期分布</h2><small>按星期统计阅读时长</small></div>
-      <HabitBars values={weekdaySeconds} labels={weekdays} caption="按星期的阅读时长" />
+      <HabitBars values={scopedWeekday} labels={weekdays} caption="按星期的阅读时长" />
       <div className="rs-mini-metrics">
         <div><span>最常阅读</span><strong>星期{weekdays[peakWeekday >= 0 ? peakWeekday : 0]}</strong><small>{Math.round(weekShare)}% 占比</small></div>
         <div><span>工作日日均</span><strong>{compactDuration(workdayAverage)}</strong></div>
         <div><span>周末日均</span><strong>{compactDuration(weekendAverage)}</strong></div>
-        <div><span>阅读天数</span><strong>{days.size} 天</strong></div>
+        <div><span>阅读天数</span><strong>{summaryStats.days.size} 天</strong></div>
       </div>
     </section>
 
-    <div className={`rs-panels${visibleModules.calendar && visibleModules.rhythm ? '' : ' is-single'}`} hidden={!visibleModules.calendar && !visibleModules.rhythm}>
-      <section className="rs-panel rs-calendar-panel" aria-label="阅读日历" hidden={!visibleModules.calendar}>
+    <div className={`rs-panels${(visibleModules.calendar && showCalendar) && (visibleModules.rhythm && showRhythm) ? '' : ' is-single'}`} hidden={(!visibleModules.calendar || !showCalendar) && (!visibleModules.rhythm || !showRhythm)}>
+      <section className="rs-panel rs-calendar-panel" aria-label="阅读日历" hidden={!visibleModules.calendar || !showCalendar}>
         <div className="rs-row"><h2>阅读日历</h2><button className="rs-link" onClick={() => showDay(today)}>回到今天</button></div>
         <div className="rs-row rs-nav">
           <button aria-label="上个月" onClick={() => moveMonth(-1)}>‹</button>
-          <strong aria-live="polite">{monthLabel} · {formatDuration(dates.get(monthKey)?.seconds ?? 0)}</strong>
+          <strong aria-live="polite">{monthLabel} · {formatDuration(summaryStats.dates.get(monthKey)?.seconds ?? 0)}</strong>
           <button aria-label="下个月" disabled={monthKey >= today.slice(0, 7)} onClick={() => moveMonth(1)}>›</button>
         </div>
         <div className="rs-calendar" style={{ '--rs-calendar-lanes': calendarLaneBooks.length } as CSSProperties}>
           {weekdays.map(d => <span key={d}>{d}</span>)}
           {Array.from({ length }, (_, i) => {
             const key = `${monthKey}-${String(i + 1).padStart(2, '0')}`;
-            const dayPeriod = dates.get(key);
+            const dayPeriod = summaryStats.dates.get(key);
             const seconds = dayPeriod?.seconds ?? 0;
-            const prevPeriod = i > 0 ? dates.get(`${monthKey}-${String(i).padStart(2, '0')}`) : undefined;
-            const nextPeriod = i + 1 < length ? dates.get(`${monthKey}-${String(i + 2).padStart(2, '0')}`) : undefined;
+            const prevPeriod = i > 0 ? summaryStats.dates.get(`${monthKey}-${String(i).padStart(2, '0')}`) : undefined;
+            const nextPeriod = i + 1 < length ? summaryStats.dates.get(`${monthKey}-${String(i + 2).padStart(2, '0')}`) : undefined;
             const column = (offset + i) % 7;
             const bookSummary = dayBookRows(dayPeriod).map(book => `${book.title} ${formatDuration(book.seconds)}`).join('、');
             const metGoal = dailyGoalSeconds > 0 && seconds >= dailyGoalSeconds;
             const caption = `${key}，阅读 ${formatDuration(seconds)}，新增笔记 ${dayPeriod?.notes ?? 0} 条${bookSummary ? `，书籍：${bookSummary}` : ''}${metGoal ? '，已达成每日目标' : ''}`;
             return <button key={key} className={metGoal ? 'is-goal-met' : undefined} style={i === 0 ? { gridColumnStart: offset + 1 } : undefined}
               title={caption} aria-label={caption} aria-current={key === today ? 'date' : undefined}
-              aria-pressed={range === 'day' && selected === key} data-heat={heat(seconds)} disabled={key > today}
+              aria-pressed={selected === key} data-heat={heat(seconds)} disabled={key > today}
               onClick={() => showDay(key)}>
               <span className="rs-calendar-date">{i + 1}</span>
               <small>{seconds > 0 && (seconds < minute ? '<1' : Math.floor(seconds / minute))}</small>
@@ -1089,24 +1103,25 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
 
       </section>
 
-      <section className="rs-panel rs-calendar-note" aria-label="阅读说明" hidden={!visibleModules.rhythm}>
+      <section className="rs-panel rs-calendar-note" aria-label="阅读说明" hidden={!visibleModules.rhythm || !showRhythm}>
         <div className="rs-row"><h2>阅读节奏</h2></div>
         <div className="rs-note-list">
-          <div><span>连续阅读</span><strong>{streak(days, today)} 天</strong><small>距离最长 {longest} 天</small></div>
-          <div><span>最快速度</span><strong>{speed == null ? '—' : `${speed} 字/分`}</strong><small>已读字数÷阅读时长</small></div>
-          <div><span>阅读字数</span><strong>{compactCount(all.chars)}</strong><small>按读完章节累计</small></div>
+          <div><span>连续阅读</span><strong>{streak(summaryStats.days, today)} 天</strong><small>距离最长 {summaryLongest} 天</small></div>
+          <div><span>最快速度</span><strong>{summaryStats.speed == null ? '—' : `${summaryStats.speed} 字/分`}</strong><small>已读字数÷阅读时长</small></div>
+          <div><span>阅读字数</span><strong>{compactCount(summaryStats.all.chars)}</strong><small>按读完章节累计</small></div>
         </div>
         <p className="rs-caption">统计只包含正文阅读时间；切换工具、锁屏或后台时暂停计时。</p>
       </section>
     </div>
 
     <details className="rs-help">
+      <p>顶部的日、月、年、总控制下方所有统计模块：日只显示当天相关指标，月显示日历与月度分布，年显示趋势与热力图；不适用于当前时间范围的模块会自动隐藏。</p>
       <summary>统计说明</summary>
       <p>只记录正文可见时长。切到后台、打开目录或工具时暂停；默认连续 2 分钟无操作后暂停，翻页、滚动或触摸正文会恢复。时长是估算值，多台设备同时阅读会分别累计。</p>
       <p>时长按已保存的阅读记录累加，移出书架后保留历史时长。每天或每本书累计满 1 分钟，才计入阅读天数或累计阅读书籍。今天未满 1 分钟时，连续阅读从昨天算起。</p>
       <p>阅读字数按读完章节累计，二刷期间允许同一章节再次累计；普通打开已读完书籍不重复累计字数。阅读速度使用有字数的合理速度会话加权计算，不要求满 1 分钟；超过 3000 字/分钟的快速翻页会话不参与速度计算。固定版式不计字数与速度。星期和时段按会话开始时间归属。</p>
       <p>日历按阅读记录中的日期归类，日期下方显示当天阅读分钟数，每个日期格按书籍显示横向柱；同一本书在相邻日期会跨日期格连成一条横柱，换周后另起一行。排行百分比为该书在所选范围内的时长占比。</p>
-      <p>热力图显示当前年份每天的阅读时长；颜色越深代表当天阅读越久。笔记只统计未删除的划线、高亮和独立想法，书签另计。</p>
+      <p>热力图在年统计下显示所选年份每天的阅读时长；颜色越深代表当天阅读越久。日历只在月统计下出现。笔记只统计未删除的划线、高亮和独立想法，书签另计。</p>
     </details>
 
     {configOpen && <Sheet title="统计模块" onClose={() => setConfigOpen(false)}>

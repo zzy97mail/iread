@@ -28,7 +28,7 @@ try {
   await page.locator('.book-card .cover').click();
   await page.locator('.txt-reader').waitFor();
   // Simulate enough reading time for 1005 characters to stay below the plausible speed cap.
-  await page.waitForTimeout(23000);
+  await page.waitForTimeout(30000);
   // Crossing into chapter two completes chapter one; its counted characters
   // are far larger than a zero-progress estimate.
   await page.locator('.txt-reader-scroll').evaluate(element => {
@@ -90,8 +90,10 @@ try {
       };
     });
   });
-  // Dexie's liveQuery is not notified by a raw IndexedDB write, so reopen the page.
-  await page.getByRole('button', { name: '我的书架', exact: true }).click();
+  // Dexie's liveQuery is not notified by a raw IndexedDB write, so reload the
+  // app and reopen the stats page to read the injected session.
+  await page.reload();
+  await openShelf(page);
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();
   await page.getByRole('heading', { name: '阅读统计' }).waitFor();
   await wordCard.getByText(/5万字|50,255字/).waitFor({ timeout: 5000 });

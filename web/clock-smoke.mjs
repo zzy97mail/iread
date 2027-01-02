@@ -33,6 +33,7 @@ try {
   await click('返回书架');
   await page.clock.resume(); // Dexie liveQuery schedules its first query via a timer.
   await click('阅读统计');
+  await page.locator('.rs-scope-tabs').getByRole('button', { name: '月', exact: true }).click();
   await page.locator('.rs-total strong[title="125 秒"]').waitFor({ timeout: 5000 }).catch(async () => {
     throw new Error(`Expected 125 seconds, got ${await page.locator('body').innerText()}; ${errors}`);
   });

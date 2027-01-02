@@ -13,13 +13,17 @@ export function useReadingClock(bookId: string, enabled: boolean, idleSeconds: n
   useEffect(() => {
     if (!enabled) return;
     const timeout = Math.max(30, Math.min(600, idleSeconds || 120)) * 1000;
-    let start = Date.now(), last = start, activity = start, active = 0, checkpoint = 0;
+    let start = Date.now(), last = start, activity = start, active = 0, checkpoint = 0, charsSaved = 0;
     let visible = !document.hidden;
     const save = (end: number) => {
       const seconds = Math.floor(active / 1000);
-      if (!seconds || seconds === checkpoint) return;
-      checkpoint = seconds;
+      if (!seconds) return;
       const chars = charsRef.current ? Math.max(0, Math.round(charsRef.current())) : 0;
+      // A chapter can complete after the last 15-second checkpoint but within
+      // the same floored second. Persist the new char total in that case too.
+      if (seconds === checkpoint && chars === charsSaved) return;
+      checkpoint = seconds;
+      charsSaved = chars;
       const row = { bookId, startedAt: start, endedAt: end, activeSeconds: seconds, chars: chars || undefined, dayKey: dayKey(start) };
       writes.current = writes.current.then(() => recordSession(row)).catch(() => {
         status.failed = true;
@@ -36,7 +40,7 @@ export function useReadingClock(bookId: string, enabled: boolean, idleSeconds: n
         save(last < midnight ? midnight : last);
         start = Math.max(last, midnight);
         last = start;
-        active = checkpoint = 0;
+        active = checkpoint = charsSaved = 0;
       }
       active += Math.max(0, until - last);
       last = now;

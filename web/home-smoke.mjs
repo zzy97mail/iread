@@ -162,10 +162,19 @@ try {
 
   // Stats goal module, goal markers and annual report goals.
   await page.getByRole('button', { name: '阅读统计', exact: true }).click();
+  const statsScope = page.locator('.rs-scope-tabs');
   await page.locator('.rs-goals-panel .reading-goal-row').first().waitFor();
   assert.equal(await page.locator('.rs-goals-panel .reading-goal-row').count(), 3, 'stats goal module shows all goals');
+  await statsScope.getByRole('button', { name: '月', exact: true }).click();
   assert.ok(await page.locator('.rs-calendar button.is-goal-met').count() > 0, 'calendar marks goal days');
+  assert.equal(await page.locator('.rs-heatmap-panel').isVisible(), false, 'heatmap is hidden in month scope');
+  await statsScope.getByRole('button', { name: '年', exact: true }).click();
   assert.ok(await page.locator('.rs-heat-cell.is-goal-met').count() > 0, 'heatmap marks goal days');
+  assert.equal(await page.locator('.rs-calendar-panel').isVisible(), false, 'calendar is hidden in year scope');
+  await statsScope.getByRole('button', { name: '日', exact: true }).click();
+  assert.equal(await page.locator('.rs-summary .rs-card').filter({ hasText: '阅读天数' }).count(), 0, 'day summary has no reading-days card');
+  assert.equal(await page.locator('.rs-summary .rs-card').filter({ hasText: '日均阅读' }).count(), 0, 'day summary has no daily-average card');
+  assert.equal(await page.locator('.rs-calendar-panel').isVisible(), false, 'calendar is hidden in day scope');
   await page.getByRole('button', { name: '统计操作', exact: true }).click();
   await page.getByRole('button', { name: /年度报告/ }).click();
   await page.locator('.report-goals').waitFor();
