@@ -64,7 +64,9 @@ function useResource<T>(load: () => Promise<T>, revision: number) {
 }
 
 function Loading({ error }: { error?: string }) {
-  return error ? <p className="error-text" role="alert">{error}，请刷新重试。</p> : <p role="status">正在加载…</p>;
+  return <section className="admin-card admin-loading">
+    {error ? <p className="error-text" role="alert">{error}，请刷新重试。</p> : <p role="status">正在加载…</p>}
+  </section>;
 }
 
 type DialogProps = {
@@ -226,32 +228,33 @@ function Directory({ user, revision, refresh }: { user: UserInfo; revision: numb
   }
 
   return <>
-    <div className="admin-line admin-policy">
+    <section className="admin-policy">
       <div><strong>自助注册</strong><small>新用户默认配额 {settings.defaultQuotaGB} GB。关闭注册后，管理员仍可新建用户。</small></div>
       <button role="switch" aria-label="自助注册" aria-checked={settings.allowRegister} disabled={switching} onClick={toggleRegistration}>
         {settings.allowRegister ? '已开启' : '已关闭'}
       </button>
-    </div>
-    {failure && <p role="alert" className="error-text">{failure}</p>}
-    <div className="admin-line admin-tools">
-      <h2>用户列表 <small>{results.length} / {users.length}</small></h2>
-      <input type="search" placeholder="搜索用户名" aria-label="搜索用户名" value={query} onChange={e => setQuery(e.target.value)} />
-      <button className="primary" onClick={() => setEditing(null)}>新建用户</button>
-    </div>
-    {notice && <p role="status">{notice}</p>}
-    {!results.length && <p>没有匹配的用户。</p>}
-    <ul className="admin-list">
-      {results.map(u => <li key={u.id} className="admin-account">
-        <div><strong>{u.username}</strong>{u.id === user.id && '（我）'}
-          <small>{u.isAdmin ? '管理员' : '读者'} · {u.disabled ? <b className="admin-danger">已禁用</b> : '正常'}{u.mustChangePassword && ' · 待改密'}</small>
-        </div>
-        <div className="admin-usage">{formatBytes(u.usedBytes)} / {u.quotaBytes / GB} GB
-          <progress aria-label={`${u.username} 配额用量`} max={u.quotaBytes || 1} value={u.usedBytes} />
-        </div>
-        <div>{u.bookCount} 本书 · {u.deviceCount} 台设备<small>{u.lastSeenAt ? `最近活跃 ${formatDate(u.lastSeenAt)}` : '尚未登录'}</small></div>
-        <button aria-label={`管理 ${u.username}`} onClick={() => setEditing(u)}>管理</button>
-      </li>)}
-    </ul>
+    </section>
+    {failure && <p role="alert" className="admin-notice admin-notice-error">{failure}</p>}
+    <section className="admin-card">
+      <div className="admin-card-head admin-tools">
+        <h2>用户列表 <small>{results.length} / {users.length}</small></h2>
+        <input type="search" placeholder="搜索用户名" aria-label="搜索用户名" value={query} onChange={e => setQuery(e.target.value)} />
+        <button className="primary" onClick={() => setEditing(null)}>新建用户</button>
+      </div>
+      {notice && <p role="status" className="admin-notice">{notice}</p>}
+      {!results.length ? <p className="admin-empty">没有匹配的用户。</p> : <ul className="admin-list">
+        {results.map(u => <li key={u.id} className="admin-account">
+          <div><strong>{u.username}</strong>{u.id === user.id && '（我）'}
+            <small>{u.isAdmin ? '管理员' : '读者'} · {u.disabled ? <b className="admin-danger">已禁用</b> : '正常'}{u.mustChangePassword && ' · 待改密'}</small>
+          </div>
+          <div className="admin-usage">{formatBytes(u.usedBytes)} / {u.quotaBytes / GB} GB
+            <progress aria-label={`${u.username} 配额用量`} max={u.quotaBytes || 1} value={u.usedBytes} />
+          </div>
+          <div>{u.bookCount} 本书 · {u.deviceCount} 台设备<small>{u.lastSeenAt ? `最近活跃 ${formatDate(u.lastSeenAt)}` : '尚未登录'}</small></div>
+          <button aria-label={`管理 ${u.username}`} onClick={() => setEditing(u)}>管理</button>
+        </li>)}
+      </ul>}
+    </section>
     {editing !== undefined && <AccountDialog account={editing} self={editing?.id === user.id} defaultQuota={settings.defaultQuotaGB}
       close={() => setEditing(undefined)} saved={text => {
         if (!editing) setQuery('');
@@ -265,23 +268,29 @@ function Directory({ user, revision, refresh }: { user: UserInfo; revision: numb
 function Devices({ revision }: { revision: number }) {
   const { data, error } = useResource(api.adminDevices, revision);
   if (!data) return <Loading error={error} />;
-  return <><h2>最近活跃的设备 <small>最多 500 台</small></h2>
-    {!data.devices.length && <p>暂无设备。</p>}
-    <ul className="admin-list">{data.devices.map(d => <li key={`${d.userId}:${d.deviceId}`} className="admin-line">
+  return <section className="admin-card">
+    <div className="admin-card-head">
+      <div className="admin-card-title"><h2>最近活跃的设备</h2><small>最多返回 500 台设备</small></div>
+    </div>
+    {!data.devices.length ? <p className="admin-empty">暂无设备。</p> : <ul className="admin-list">{data.devices.map(d => <li key={`${d.userId}:${d.deviceId}`} className="admin-line admin-device">
       <div><strong>{d.username}</strong><small>{d.name || d.deviceId} · {d.platform || '未知平台'}</small></div>
       <time>{formatDate(d.lastSeenAt)}</time>
-    </li>)}</ul></>;
+    </li>)}</ul>}
+  </section>;
 }
 
 function Audit({ revision }: { revision: number }) {
   const { data, error } = useResource(api.adminAudit, revision);
   if (!data) return <Loading error={error} />;
-  return <><h2>审计日志 <small>最近 100 条</small></h2>
-    {!data.entries.length && <p>暂无记录。</p>}
-    <ul className="admin-list">{data.entries.map(entry => <li key={entry.id} className="admin-line">
+  return <section className="admin-card">
+    <div className="admin-card-head">
+      <div className="admin-card-title"><h2>审计日志</h2><small>最近 100 条操作记录</small></div>
+    </div>
+    {!data.entries.length ? <p className="admin-empty">暂无记录。</p> : <ul className="admin-list">{data.entries.map(entry => <li key={entry.id} className="admin-line admin-audit-entry">
       <div><strong>{entry.username}</strong> · {entry.action}<small>{entry.detail}</small></div>
       <time>{formatDate(entry.at)}</time>
-    </li>)}</ul></>;
+    </li>)}</ul>}
+  </section>;
 }
 
 async function loadStorage() {
@@ -375,13 +384,19 @@ function AutoBackupPanel({ backends }: { backends: api.StorageBackend[] }) {
     } catch (err) { setError(message(err)); setBusy(false); }
   }
 
-  if (!policy) return <section className="admin-storage-backups admin-auto-backup"><h2>自动备份</h2>{error ? <p className="error-text" role="alert">{error}</p> : <p className="muted">正在读取备份策略…</p>}</section>;
+  if (!policy) return <section className="admin-card admin-auto-backup">
+    <div className="admin-card-head"><div className="admin-card-title"><h2>自动备份</h2><small>定时备份与异地副本</small></div></div>
+    {error ? <p className="error-text" role="alert">{error}</p> : <p className="admin-empty">正在读取备份策略…</p>}
+  </section>;
   const weekly = policy.frequency === 'weekly';
-  return <section className="admin-storage-backups admin-auto-backup">
-    <div className="admin-line"><h2>自动备份</h2><span className="muted">默认关闭</span></div>
-    <p className="muted">定时备份使用现有实例 v1 快照；开启后备份期间上传、删除和同步写入会暂停。保留策略只清理自动生成的备份。</p>
+  return <section className="admin-card admin-auto-backup">
+    <div className="admin-card-head">
+      <div className="admin-card-title"><h2>自动备份</h2><small>定时生成实例快照，并可复制到异地存储。</small></div>
+      <span className={`admin-badge${policy.enabled ? '' : ' admin-badge-muted'}`}>{policy.enabled ? '已开启' : '默认关闭'}</span>
+    </div>
+    <p className="admin-card-note">定时备份使用现有实例 v1 快照；备份期间上传、删除和同步写入会暂停。保留策略只清理自动生成的备份，手工备份不会被自动删除。</p>
     {error && <p className="error-text" role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p role="status" className="admin-notice">{notice}</p>}
     <div className="admin-storage-form">
       <fieldset disabled={busy}>
         <label className="admin-check"><input type="checkbox" checked={policy.enabled} onChange={event => setPolicy({ ...policy, enabled: event.target.checked })} /> 启用定时备份</label>
@@ -407,21 +422,31 @@ function AutoBackupPanel({ backends }: { backends: api.StorageBackend[] }) {
         <div className="admin-actions"><button type="button" className="primary" disabled={busy} onClick={() => void save()}>{busy ? '保存中…' : '保存自动备份策略'}</button></div>
       </fieldset>
     </div>
-    <div className="admin-line"><strong>下次运行</strong><span>{policy.nextRunAt ? formatDate(policy.nextRunAt) : '—'}</span></div>
-    <div className="admin-line"><strong>上次成功</strong><span>{policy.lastSuccessAt ? formatDate(policy.lastSuccessAt) : '—'}</span></div>
-    {policy.lastError && <p className="error-text" role="alert">最近错误：{policy.lastError}</p>}
-    {preview.length > 0 && <details><summary>保留预览（将删除 {preview.length} 个自动备份）</summary><ul>{preview.map(name => <li key={name}>{name}</li>)}</ul></details>}
-    <div className="admin-line"><h2>异地副本</h2><button type="button" disabled={busy} onClick={() => void load()}>刷新</button></div>
-    {!policy.offsiteBackendId ? <p className="muted">未配置异地副本。选择上方存储后端并保存后可查看。</p> : !offsiteConfigured ? <p className="muted">尚未配置异地副本。</p> : offsite.length === 0 ? <p className="muted">还没有异地副本。</p> : <ul className="admin-list">
-      {offsite.map(backup => <li key={backup.filename}>
-        <div className="admin-line"><strong>{backup.filename}</strong><span>{formatBytes(backup.size)}</span></div>
-        <small>{formatDate(backup.createdAt)}</small>
-        <div className="admin-actions">
-          <button type="button" onClick={() => void download(backup.filename)} disabled={busy}>下载</button>
-          <button type="button" onClick={() => void restore(backup.filename)} disabled={busy}>恢复</button>
-        </div>
-      </li>)}
-    </ul>}
+    <div className="admin-metrics admin-policy-status">
+      <div className="admin-metric"><span>下次运行</span><strong>{policy.nextRunAt ? formatDate(policy.nextRunAt) : '—'}</strong></div>
+      <div className="admin-metric"><span>上次成功</span><strong>{policy.lastSuccessAt ? formatDate(policy.lastSuccessAt) : '—'}</strong></div>
+    </div>
+    {policy.lastError && <p className="admin-notice admin-notice-error" role="alert">最近错误：{policy.lastError}</p>}
+    {preview.length > 0 && <details className="admin-retention-preview"><summary>保留预览（将删除 {preview.length} 个自动备份）</summary><ul>{preview.map(name => <li key={name}>{name}</li>)}</ul></details>}
+    <div className="admin-offsite">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>异地副本</h2><small>列出、下载或从已复制的实例备份恢复。</small></div>
+        <button type="button" disabled={busy} onClick={() => void load()}>刷新</button>
+      </div>
+      {!policy.offsiteBackendId ? <p className="admin-empty">未配置异地副本。选择上方存储后端并保存后可查看。</p>
+        : !offsiteConfigured ? <p className="admin-empty">尚未配置异地副本。</p>
+        : offsite.length === 0 ? <p className="admin-empty">还没有异地副本。</p>
+        : <ul className="admin-list">
+          {offsite.map(backup => <li key={backup.filename}>
+            <div className="admin-line"><strong>{backup.filename}</strong><span>{formatBytes(backup.size)}</span></div>
+            <small>{formatDate(backup.createdAt)}</small>
+            <div className="admin-actions">
+              <button type="button" onClick={() => void download(backup.filename)} disabled={busy}>下载</button>
+              <button type="button" onClick={() => void restore(backup.filename)} disabled={busy}>恢复</button>
+            </div>
+          </li>)}
+        </ul>}
+    </div>
   </section>;
 }
 
@@ -633,58 +658,86 @@ function Storage({ revision }: { revision: number }) {
   const { config, stats, backends, jobs, activeId, backups, busy, restoring } = data;
   const jobRunning = jobs.some(job => job.state === 'running' || job.state === 'paused');
   return <>
-    <div className="admin-line"><h2>存储后端</h2><div className="admin-actions">
-      <button onClick={testActive} disabled={!!testing}>{testing === 'active' ? '检查中…' : '检查当前后端'}</button>
-      <button className="primary" onClick={() => { setFormError(''); setForm(emptyBackendForm()); }}>新增后端</button>
-    </div></div>
-    {result && <p role="status">{result}</p>}
-    {form && <section className="admin-storage-form" aria-label="存储后端配置">
-      <h2>{form.id ? '编辑存储后端' : '新增存储后端'}</h2>
-      <fieldset disabled={formBusy}>
-        <label>类型<CustomSelect label="存储类型" value={form.kind} options={[
-          { value: 'local', label: '本地磁盘' }, { value: 'webdav', label: 'WebDAV' }, { value: 's3', label: 'S3 兼容' },
-        ]} onChange={value => setForm({ ...form, kind: value as BackendForm['kind'] })} /></label>
-        <label>名称<input aria-label="后端名称" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="例如：MinIO 备份" /></label>
-        {form.kind === 'local' && <>
-          <label>本地存储目录<input aria-label="本地存储目录" value={form.localDir} onChange={event => setForm({ ...form, localDir: event.target.value })} placeholder={String(data.config.usersRoot || '/path/to/blobs')} /></label>
-          <p className="muted">书籍和字体正文的目录；留空则沿用用户数据根目录（{String(data.config.usersRoot || '当前用户数据目录')}）。已有文件的本地后端不能直接改目录，请新建本地后端后迁移。</p>
-        </>}
-        {form.kind === 'webdav' && <>
-          <label>WebDAV URL<input aria-label="WebDAV URL" value={form.webdavUrl} onChange={event => setForm({ ...form, webdavUrl: event.target.value })} placeholder="https://example/dav/" /></label>
-          <label>WebDAV 路径前缀<input aria-label="WebDAV 路径前缀" value={form.webdavPrefix} onChange={event => setForm({ ...form, webdavPrefix: event.target.value })} placeholder="iread" /></label>
-          <label>用户名<input aria-label="WebDAV 用户名" value={form.webdavUser} onChange={event => setForm({ ...form, webdavUser: event.target.value })} /></label>
-          <label>密码{form.id ? '（留空保持原密码）' : ''}<input aria-label="WebDAV 密码" type="password" autoComplete="new-password" value={form.webdavPass} onChange={event => setForm({ ...form, webdavPass: event.target.value })} /></label>
-        </>}
-        {form.kind === 's3' && <>
-          <label>S3 Endpoint<input aria-label="S3 Endpoint" value={form.s3Endpoint} onChange={event => setForm({ ...form, s3Endpoint: event.target.value })} placeholder="https://s3.example.com" /></label>
-          <label>Bucket<input aria-label="S3 Bucket" value={form.s3Bucket} onChange={event => setForm({ ...form, s3Bucket: event.target.value })} /></label>
-          <label>Region<input aria-label="S3 Region" value={form.s3Region} onChange={event => setForm({ ...form, s3Region: event.target.value })} /></label>
-          <label>Access Key<input aria-label="S3 Access Key" value={form.s3AccessKey} onChange={event => setForm({ ...form, s3AccessKey: event.target.value })} /></label>
-          <label>Secret Key{form.id ? '（留空保持原密钥）' : ''}<input aria-label="S3 Secret Key" type="password" autoComplete="new-password" value={form.s3SecretKey} onChange={event => setForm({ ...form, s3SecretKey: event.target.value })} /></label>
-          <label className="admin-check"><input type="checkbox" checked={form.s3UseSSL} onChange={event => setForm({ ...form, s3UseSSL: event.target.checked })} /> 使用 HTTPS</label>
-        </>}
-        {formError && <p className="error-text" role="alert">{formError}</p>}
+    {result && <p role="status" className="admin-notice">{result}</p>}
+    <section className="admin-card">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>存储概览</h2><small>当前活动存储后端与占用情况</small></div>
+        <span className="admin-badge admin-badge-muted">{String(config.backend)} · {String(config.blobMode)}</span>
+      </div>
+      <div className="admin-metrics">
+        <div className="admin-metric"><span>文件占用</span><strong>{formatBytes(stats.storageUsed)}</strong><small>{stats.blobs} 个文件</small></div>
+        <div className="admin-metric"><span>配额逻辑占用</span><strong>{formatBytes(Number(config.logicalUsed ?? 0))} / {formatBytes(Number(config.quotaTotal ?? 0))}</strong></div>
+        <div className="admin-metric"><span>服务器备份占用</span><strong>{formatBytes(Number(config.backupBytes ?? 0))}</strong></div>
+        <div className="admin-metric"><span>活跃上传</span><strong>{Number(config.uploadCount ?? 0)} 个会话</strong><small>预留 {formatBytes(Number(config.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(config.uploadTempBytes ?? 0))}</small></div>
+        <div className="admin-metric"><span>远端下载缓存</span><strong>{formatBytes(Number(config.cacheBytes ?? 0))}</strong><small>{Number(config.cacheLimitBytes ?? 0) > 0 ? `上限 ${formatBytes(Number(config.cacheLimitBytes))}` : '已禁用'}</small><button type="button" onClick={() => void clearServerCache()}>清理缓存</button></div>
+        <div className="admin-metric"><span>近 14 天上传</span><strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</strong></div>
+      </div>
+      <div className="admin-meta">
+        <span>当前后端 <strong>{String(config.backend)} · {String(config.blobMode)}</strong></span>
+        <span>本地用户文件 <strong>{formatBytes(Number(config.userFilesBytes ?? 0))}</strong></span>
+        <span>同步数据 <strong>{stats.items} 条 · 含 {stats.annotations} 条标注</strong></span>
+      </div>
+    </section>
+    <section className="admin-card">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>存储后端</h2><small>书籍与字体正文的存放位置</small></div>
         <div className="admin-actions">
-          <button type="button" className="primary" onClick={() => void saveBackend()} disabled={formBusy}>{formBusy ? '保存中…' : '保存并检查'}</button>
-          <button type="button" onClick={() => setForm(null)} disabled={formBusy}>取消</button>
+          <button onClick={testActive} disabled={!!testing}>{testing === 'active' ? '检查中…' : '检查当前后端'}</button>
+          <button className="primary" onClick={() => { setFormError(''); setForm(emptyBackendForm()); }}>新增后端</button>
         </div>
-      </fieldset>
-    </section>}
-    <ul className="admin-list admin-storage-list">
-      {backends.map(backend => <li key={backend.id}>
-        <div className="admin-line"><strong>{backend.name}</strong><span>{backend.id === activeId ? '当前使用' : ''}</span></div>
-        <small>{backend.kind.toUpperCase()} · {backendSummary(backend)}</small>
-        <div className="admin-actions">
-          <button onClick={() => void testBackend(backend.id)} disabled={!!testing}>{testing === backend.id ? '检查中…' : '检查'}</button>
-          <button onClick={() => editBackend(backend)}>编辑</button>
-          {backend.id !== activeId && <button onClick={() => void migrate(backend)} disabled={jobRunning}>迁移到此</button>}
-          {backend.id !== activeId && <button className="admin-danger" onClick={() => void removeBackend(backend)} disabled={jobRunning}>删除</button>}
-        </div>
-      </li>)}
-    </ul>
-    <section className="admin-storage-jobs">
-      <div className="admin-line"><h2>存储任务</h2></div>
-      {jobs.length === 0 ? <p className="muted">暂无任务。</p> : <ul className="admin-list">
+      </div>
+      {form && <section className="admin-storage-form" aria-label="存储后端配置">
+        <h2>{form.id ? '编辑存储后端' : '新增存储后端'}</h2>
+        <fieldset disabled={formBusy}>
+          <label>类型<CustomSelect label="存储类型" value={form.kind} options={[
+            { value: 'local', label: '本地磁盘' }, { value: 'webdav', label: 'WebDAV' }, { value: 's3', label: 'S3 兼容' },
+          ]} onChange={value => setForm({ ...form, kind: value as BackendForm['kind'] })} /></label>
+          <label>名称<input aria-label="后端名称" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="例如：MinIO 备份" /></label>
+          {form.kind === 'local' && <>
+            <label>本地存储目录<input aria-label="本地存储目录" value={form.localDir} onChange={event => setForm({ ...form, localDir: event.target.value })} placeholder={String(data.config.usersRoot || '/path/to/blobs')} /></label>
+            <p className="muted">书籍和字体正文的目录；留空则沿用用户数据根目录（{String(data.config.usersRoot || '当前用户数据目录')}）。已有文件的本地后端不能直接改目录，请新建本地后端后迁移。</p>
+          </>}
+          {form.kind === 'webdav' && <>
+            <label>WebDAV URL<input aria-label="WebDAV URL" value={form.webdavUrl} onChange={event => setForm({ ...form, webdavUrl: event.target.value })} placeholder="https://example/dav/" /></label>
+            <label>WebDAV 路径前缀<input aria-label="WebDAV 路径前缀" value={form.webdavPrefix} onChange={event => setForm({ ...form, webdavPrefix: event.target.value })} placeholder="iread" /></label>
+            <label>用户名<input aria-label="WebDAV 用户名" value={form.webdavUser} onChange={event => setForm({ ...form, webdavUser: event.target.value })} /></label>
+            <label>密码{form.id ? '（留空保持原密码）' : ''}<input aria-label="WebDAV 密码" type="password" autoComplete="new-password" value={form.webdavPass} onChange={event => setForm({ ...form, webdavPass: event.target.value })} /></label>
+          </>}
+          {form.kind === 's3' && <>
+            <label>S3 Endpoint<input aria-label="S3 Endpoint" value={form.s3Endpoint} onChange={event => setForm({ ...form, s3Endpoint: event.target.value })} placeholder="https://s3.example.com" /></label>
+            <label>Bucket<input aria-label="S3 Bucket" value={form.s3Bucket} onChange={event => setForm({ ...form, s3Bucket: event.target.value })} /></label>
+            <label>Region<input aria-label="S3 Region" value={form.s3Region} onChange={event => setForm({ ...form, s3Region: event.target.value })} /></label>
+            <label>Access Key<input aria-label="S3 Access Key" value={form.s3AccessKey} onChange={event => setForm({ ...form, s3AccessKey: event.target.value })} /></label>
+            <label>Secret Key{form.id ? '（留空保持原密钥）' : ''}<input aria-label="S3 Secret Key" type="password" autoComplete="new-password" value={form.s3SecretKey} onChange={event => setForm({ ...form, s3SecretKey: event.target.value })} /></label>
+            <label className="admin-check"><input type="checkbox" checked={form.s3UseSSL} onChange={event => setForm({ ...form, s3UseSSL: event.target.checked })} /> 使用 HTTPS</label>
+          </>}
+          {formError && <p className="error-text" role="alert">{formError}</p>}
+          <div className="admin-actions">
+            <button type="button" className="primary" onClick={() => void saveBackend()} disabled={formBusy}>{formBusy ? '保存中…' : '保存并检查'}</button>
+            <button type="button" onClick={() => setForm(null)} disabled={formBusy}>取消</button>
+          </div>
+        </fieldset>
+      </section>}
+      <ul className="admin-list admin-storage-list">
+        {backends.map(backend => <li key={backend.id}>
+          <div className="admin-line admin-backend-head">
+            <div><strong>{backend.name}</strong><small>{backend.kind.toUpperCase()} · {backendSummary(backend)}</small></div>
+            <span className={`admin-badge${backend.id === activeId ? '' : ' admin-badge-muted'}`}>{backend.id === activeId ? '当前使用' : '备用'}</span>
+          </div>
+          <div className="admin-actions admin-backend-actions">
+            <button onClick={() => void testBackend(backend.id)} disabled={!!testing}>{testing === backend.id ? '检查中…' : '检查'}</button>
+            <button onClick={() => editBackend(backend)}>编辑</button>
+            {backend.id !== activeId && <button onClick={() => void migrate(backend)} disabled={jobRunning}>迁移到此</button>}
+            {backend.id !== activeId && <button className="admin-danger" onClick={() => void removeBackend(backend)} disabled={jobRunning}>删除</button>}
+          </div>
+        </li>)}
+      </ul>
+    </section>
+    <section className="admin-card admin-storage-jobs">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>存储任务</h2><small>迁移、备份和目录切换任务</small></div>
+      </div>
+      {jobs.length === 0 ? <p className="admin-empty">暂无任务。</p> : <ul className="admin-list">
         {jobs.slice(0, 5).map(job => <li key={job.id}>
           <div className="admin-line"><strong>{job.kind === 'migrate_backend' ? '迁移存储后端' : job.kind === 'backup_instance' ? '在线备份' : job.kind === 'move_users_root' ? '用户数据目录迁移' : job.kind}</strong><span>{job.state === 'running' ? '进行中' : job.state === 'paused' ? '已暂停' : job.state === 'done' ? '已完成' : job.state === 'failed' ? '失败' : '已取消'}</span></div>
           <small>{job.done} / {job.total} 个文件 · {formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</small>
@@ -698,21 +751,29 @@ function Storage({ revision }: { revision: number }) {
         </li>)}
       </ul>}
     </section>
-    <section className="admin-storage-backups">
-      <div className="admin-line"><h2>完整性检查</h2><button onClick={() => void checkIntegrity()} disabled={checking}>{checking ? '检查中…' : '检查完整性'}</button></div>
+    <section className="admin-card">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>完整性检查</h2><small>核对文件元数据和存储内容，只报告不修改</small></div>
+        <button onClick={() => void checkIntegrity()} disabled={checking}>{checking ? '检查中…' : '检查完整性'}</button>
+      </div>
       {integrity && <div className="admin-integrity-result">
         <p>已检查 {integrity.checked} 个文件：正常 {integrity.ok}，缺失 {integrity.missing}，内容不符 {integrity.mismatch}。</p>
         {(integrity.orphanCache > 0 || integrity.orphanLocal > 0) && <p className="muted">孤立缓存 {integrity.orphanCache} 个（{formatBytes(integrity.orphanCacheBytes)}）· 旧本地残留 {integrity.orphanLocal} 个（{formatBytes(integrity.orphanLocalBytes)}）。检查只报告，不会自动删除。</p>}
         {integrity.missingItems.length > 0 && <details><summary>缺失明细</summary><ul>{integrity.missingItems.map(item => <li key={item.id}>{item.id} · {item.sha256} · {item.error}</li>)}</ul></details>}
         {integrity.mismatchItems.length > 0 && <details><summary>内容不符明细</summary><ul>{integrity.mismatchItems.map(item => <li key={item.id}>{item.id} · {item.error}</li>)}</ul></details>}
       </div>}
-      <div className="admin-line"><h2>在线备份</h2><div className="admin-actions">
-        <button onClick={() => uploadRef.current?.click()} disabled={backupBusy || busy || restoring || jobRunning}>上传备份</button>
-        <button className="primary" onClick={() => void startBackup()} disabled={backupBusy || busy || restoring || jobRunning}>{backupBusy ? '备份中…' : '创建在线备份'}</button>
-        <input ref={uploadRef} type="file" accept=".tar.gz,application/gzip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadBackup(file); }} />
-      </div></div>
-      <p className="muted">备份包含账号库、全部用户数据和所有后端的书籍/字体正文；备份期间为只读模式。恢复会占用维护窗口。</p>
-      {backups.length === 0 ? <p className="muted">还没有备份。</p> : <ul className="admin-list">
+    </section>
+    <section className="admin-card admin-storage-backups">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>在线备份</h2><small>手动创建的实例完整快照</small></div>
+        <div className="admin-actions">
+          <button onClick={() => uploadRef.current?.click()} disabled={backupBusy || busy || restoring || jobRunning}>上传备份</button>
+          <button className="primary" onClick={() => void startBackup()} disabled={backupBusy || busy || restoring || jobRunning}>{backupBusy ? '备份中…' : '创建在线备份'}</button>
+          <input ref={uploadRef} type="file" accept=".tar.gz,application/gzip" hidden onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void uploadBackup(file); }} />
+        </div>
+      </div>
+      <p className="admin-card-note">备份包含账号库、全部用户数据和所有后端的书籍/字体正文；备份期间为只读模式。恢复会占用维护窗口。</p>
+      {backups.length === 0 ? <p className="admin-empty">还没有备份。</p> : <ul className="admin-list">
         {backups.map(backup => <li key={backup.filename}>
           <div className="admin-line"><strong>{backup.filename}</strong><span>{formatBytes(backup.size)}</span></div>
           <small>{formatDate(backup.createdAt)}</small>
@@ -725,17 +786,6 @@ function Storage({ revision }: { revision: number }) {
       </ul>}
     </section>
     <AutoBackupPanel backends={backends} />
-    <ul className="admin-list">
-      <li className="admin-line"><strong>当前后端</strong>{String(config.backend)} · {String(config.blobMode)}</li>
-      <li className="admin-line"><strong>文件占用</strong>{formatBytes(stats.storageUsed)} · {stats.blobs} 个文件</li>
-      <li className="admin-line"><strong>配额逻辑占用</strong>{formatBytes(Number(config.logicalUsed ?? 0))} / {formatBytes(Number(config.quotaTotal ?? 0))}</li>
-      <li className="admin-line"><strong>本地用户文件</strong>{formatBytes(Number(config.userFilesBytes ?? 0))}</li>
-      <li className="admin-line"><strong>服务器备份占用</strong>{formatBytes(Number(config.backupBytes ?? 0))}</li>
-      <li className="admin-line"><strong>活跃上传</strong><span>{Number(config.uploadCount ?? 0)} 个会话 · 预留 {formatBytes(Number(config.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(config.uploadTempBytes ?? 0))}</span></li>
-      <li className="admin-line"><strong>远端下载缓存</strong><span>{formatBytes(Number(config.cacheBytes ?? 0))} / {Number(config.cacheLimitBytes ?? 0) > 0 ? formatBytes(Number(config.cacheLimitBytes)) : '已禁用'} <button onClick={() => void clearServerCache()}>清理缓存</button></span></li>
-      <li className="admin-line"><strong>近 14 天上传</strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</li>
-      <li className="admin-line"><strong>同步数据</strong>{stats.items} 条 · 含 {stats.annotations} 条标注</li>
-    </ul>
   </>;
 }
 
@@ -747,7 +797,14 @@ export function Admin({ user }: { user: UserInfo }) {
   const refresh = () => setRevision(n => n + 1);
   if (!user.isAdmin || user.mustChangePassword) return <p role="alert">请先使用管理员账户登录并修改初始密码。</p>;
   return <section className="page-content admin-console">
-    <div className="page-heading"><h1>管理控制台</h1><button onClick={refresh}>刷新</button></div>
+    <div className="page-heading">
+      <div className="admin-heading">
+        <span className="admin-kicker">系统管理</span>
+        <h1>管理控制台</h1>
+        <p>管理用户、设备、存储后端与实例备份。</p>
+      </div>
+      <button onClick={refresh}>刷新</button>
+    </div>
     <div className="admin-tabs" role="group" aria-label="管理分类">
       {tabs.map(t => <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>{t}</button>)}
     </div>
