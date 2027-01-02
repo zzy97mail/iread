@@ -180,8 +180,9 @@
   flex: 0 0 44px;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  background: var(--surface);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--text);
   transition: background .16s ease;
 }
@@ -967,7 +968,6 @@ html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
 /* ---------- category folder shelf ---------- */
 .shelf-heading { align-items: center; margin-bottom: 14px; }
 .shelf-heading h1 { font-size: 30px; }
-.shelf-heading .more-button { background: transparent; }
 .shelf-file-input { display: none; }
 .shelf-categories {
   display: flex;

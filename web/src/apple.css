@@ -105,7 +105,6 @@ html.pointer-input :focus { outline: none !important; }
 .folder-import { border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); }
 .link-button { color: var(--accent); font-size: 14px; }
 .icon-button { border-radius: 50%; }
-.more-button { background: var(--surface); border: 1px solid var(--line); border-radius: 50%; }
 .more-button:active { background: var(--surface-soft); }
 .tiny-button { border-radius: 7px; }
 .dialog-actions button { border-radius: 999px; font-weight: 500; }
@@ -278,7 +277,6 @@ input, select, textarea { color: var(--text); }
   .notes-toolbar { padding: 0; border: 0; border-radius: 0; background: transparent; }
   .notes-toolbar .search { height: 48px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 16px; }
   .notes-export button { min-height: 38px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 13px; }
-  .more-button { border: 1px solid var(--line); background: var(--surface); }
 }
 
 /* ---------- e-ink: keep monochrome ---------- */

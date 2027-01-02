@@ -17,7 +17,7 @@ export function useIsMobile(query = '(max-width: 760px)') {
 }
 
 /**
- * Round "more" trigger for mobile page headings, with an optional custom sheet.
+ * Borderless "more" trigger for page headings, with an optional custom sheet.
  * Desktop pages keep their original inline controls and do not render this.
  */
 export function ActionsMenu({ label, title, sections, children, open, onOpenChange }: {
