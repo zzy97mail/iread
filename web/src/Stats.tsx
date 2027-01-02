@@ -660,9 +660,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
   const week = weekdays.reduce((sum, _, i) => sum + (dates.get(shiftDate(monday, i))?.seconds ?? 0), 0);
   const monthKey = selected.slice(0, 7);
   const [year, month, day] = selected.split('-').map(Number);
+  const periodPrevLabel = summaryScope === 'day' ? '前一天' : summaryScope === 'month' ? '上个月' : '上一年';
+  const periodNextLabel = summaryScope === 'day' ? '后一天' : summaryScope === 'month' ? '下个月' : '下一年';
+  const periodNextDisabled = summaryScope === 'day' ? selected >= today : summaryScope === 'month' ? monthKey >= today.slice(0, 7) : year >= currentYear;
   const offset = (new Date(year, month - 1, 1).getDay() + 6) % 7;
   const length = new Date(year, month, 0).getDate();
-  const monthLabel = `${year} 年 ${month} 月`;
   const label = summaryScopeLabel;
   const current = summaryStats.all;
   const hourBuckets = Array.from({ length: 6 }, (_, index) => scopedHours.slice(index * 4, index * 4 + 4).reduce((sum, value) => sum + value, 0));
@@ -772,10 +774,21 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
     setManagerTarget(effectiveManagerTarget);
     setManagerMessage(`已把 ${selectedManagementRows.length} 本书的记录合并到《${target.book?.title || '未知书籍'}》`);
   }
-  function moveMonth(delta: number) {
-    const key = dayKey(new Date(year, month - 1 + delta, 1).getTime());
-    setSelected(key.slice(0, 7) === today.slice(0, 7) ? today : key);
-    setSummaryScope('month');
+  function shiftPeriod(delta: number) {
+    if (summaryScope === 'day') {
+      setSelected(shiftDate(selected, delta));
+      return;
+    }
+    if (summaryScope === 'month') {
+      const key = dayKey(new Date(year, month - 1 + delta, 1).getTime());
+      setSelected(key.slice(0, 7) === today.slice(0, 7) ? today : key);
+      return;
+    }
+    if (summaryScope === 'year') {
+      const targetYear = year + delta;
+      const lastDay = new Date(targetYear, month, 0).getDate();
+      setSelected(dayKey(new Date(targetYear, month - 1, Math.min(day, lastDay)).getTime()));
+    }
   }
   function showDay(key: string) {
     setSelected(key);
@@ -855,7 +868,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
         {([['day', '日'], ['month', '月'], ['year', '年'], ['all', '总']] as const).map(([key, label]) =>
           <button key={key} type="button" aria-pressed={summaryScope === key} onClick={() => setSummaryScope(key)}>{label}</button>)}
       </div>
-      <span className="rs-scope-label">{summaryScopeLabel}</span>
+      {summaryScope !== 'all' && <div className="rs-period-nav" role="group" aria-label="切换统计周期">
+        <button type="button" aria-label={periodPrevLabel} onClick={() => shiftPeriod(-1)}>‹</button>
+        <span className="rs-scope-label" aria-live="polite">{summaryScopeLabel}</span>
+        <button type="button" aria-label={periodNextLabel} disabled={periodNextDisabled} onClick={() => shiftPeriod(1)}>›</button>
+      </div>}
     </div>
 
     <section className="rs-summary" aria-label="阅读总览" hidden={!visibleModules.summary}>
@@ -924,8 +941,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <p className="rs-caption">年度累计 {formatDuration(yearTrend.seconds)} · 阅读 {yearTrend.days} 天 · 最长连续 {yearTrend.longest} 天</p>
     </section>
 
-    <div className={`rs-two-col${visibleModules.preferences && visibleModules.authors ? '' : ' is-single'}`} hidden={!visibleModules.preferences && !visibleModules.authors}>
-      <section className="rs-panel rs-preference-panel" aria-label="阅读偏好" hidden={!visibleModules.preferences}>
+    <section className="rs-panel rs-preference-panel" aria-label="阅读偏好" hidden={!visibleModules.preferences}>
         <div className="rs-row"><h2>阅读偏好</h2><small>按阅读时长占比</small></div>
         {preferences.length ? <div className="rs-pref-list">
           {preferences.map(preference => <div key={preference.name} className="rs-pref-row">
@@ -935,9 +951,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
           </div>)}
         </div> : <p className="rs-empty">开始阅读后，这里会显示你的分类和标签偏好。</p>}
         <p className="rs-caption">优先按书籍分类统计，未分类书籍使用标签。</p>
-      </section>
+    </section>
 
-      <section className="rs-panel rs-author-panel" aria-label="作者云" hidden={!visibleModules.authors}>
+    <section className="rs-panel rs-author-panel" aria-label="作者云" hidden={!visibleModules.authors}>
         <div className="rs-row"><h2>作者云</h2><small>按阅读时长加权</small></div>
         {authors.length ? <div className="rs-cloud">
           {authors.map((author, index) => <span key={author.name}
@@ -945,8 +961,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
             title={`${author.name} · ${formatDuration(author.seconds)}`}>{author.name}</span>)}
         </div> : <p className="rs-empty">开始阅读后，这里会显示你读得最多的作者。</p>}
         <p className="rs-caption">字号越大，代表该作者的阅读时长越长。</p>
-      </section>
-    </div>
+    </section>
 
     <section className="rs-panel rs-ranking-panel" aria-label="阅读时长排行" hidden={!visibleModules.ranking}>
       <div className="rs-row"><h2>阅读时长排行榜</h2>
@@ -1012,8 +1027,7 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       <BookGrid books={readingBooks} progress={progressMap} empty="还没有标记为在读的书籍。" />
     </section>
 
-    <div className={`rs-two-col${(visibleModules.status && showStatus) && (visibleModules.daily && showDaily) ? '' : ' is-single'}`} hidden={(!visibleModules.status || !showStatus) && (!visibleModules.daily || !showDaily)}>
-      <section className="rs-panel rs-status-panel" aria-label="书籍状态" hidden={!visibleModules.status || !showStatus}>
+    <section className="rs-panel rs-status-panel" aria-label="书籍状态" hidden={!visibleModules.status || !showStatus}>
         <div className="rs-row"><div><h2>书籍状态</h2><small>书架共 {shelf.length} 本</small></div><span className="rs-pill">平均 {Math.round(averageProgress)}%</span></div>
         <div className="rs-stack-bar rs-status-bar" role="img" aria-label="书籍阅读状态占比">
           {statusRows.map((row, index) => <span key={row.key} className={`rs-status-seg is-${index}`}
@@ -1025,15 +1039,14 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
           </div>)}
         </div>
         <p className="rs-caption">平均阅读进度 {Math.round(averageProgress)}% · 共 {scopedFinishedBooks.length} 本已读完</p>
-      </section>
+    </section>
 
-      <section className="rs-panel rs-daily-panel" aria-label="单日时长分布" hidden={!visibleModules.daily || !showDaily}>
+    <section className="rs-panel rs-daily-panel" aria-label="单日时长分布" hidden={!visibleModules.daily || !showDaily}>
         <div className="rs-row"><div><h2>单日时长分布</h2><small>按 {summaryStats.days.size} 个阅读日</small></div></div>
         <ValueBars values={dailyBuckets.map(bucket => bucket.count)} labels={dailyBuckets.map(bucket => bucket.label)}
           caption="按单日阅读时长分布" formatValue={value => `${value}天`} />
         <p className="rs-caption">只统计当天累计阅读满 1 分钟的日子。</p>
-      </section>
-    </div>
+    </section>
 
     <section className="rs-panel rs-weekday-panel" aria-label="星期分布" hidden={!visibleModules.weekday || !showWeekday}>
       <div className="rs-row"><h2>星期分布</h2><small>按星期统计阅读时长</small></div>
@@ -1046,14 +1059,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
       </div>
     </section>
 
-    <div className={`rs-panels${(visibleModules.calendar && showCalendar) && (visibleModules.rhythm && showRhythm) ? '' : ' is-single'}`} hidden={(!visibleModules.calendar || !showCalendar) && (!visibleModules.rhythm || !showRhythm)}>
-      <section className="rs-panel rs-calendar-panel" aria-label="阅读日历" hidden={!visibleModules.calendar || !showCalendar}>
+    <section className="rs-panel rs-calendar-panel" aria-label="阅读日历" hidden={!visibleModules.calendar || !showCalendar}>
         <div className="rs-row"><h2>阅读日历</h2><button className="rs-link" onClick={() => showDay(today)}>回到今天</button></div>
-        <div className="rs-row rs-nav">
-          <button aria-label="上个月" onClick={() => moveMonth(-1)}>‹</button>
-          <strong aria-live="polite">{monthLabel} · {formatDuration(summaryStats.dates.get(monthKey)?.seconds ?? 0)}</strong>
-          <button aria-label="下个月" disabled={monthKey >= today.slice(0, 7)} onClick={() => moveMonth(1)}>›</button>
-        </div>
+        <div className="rs-row"><strong aria-live="polite">本月阅读 {formatDuration(summaryStats.dates.get(monthKey)?.seconds ?? 0)}</strong></div>
         <div className="rs-calendar" style={{ '--rs-calendar-lanes': calendarLaneBooks.length } as CSSProperties}>
           {weekdays.map(d => <span key={d}>{d}</span>)}
           {Array.from({ length }, (_, i) => {
@@ -1101,9 +1109,9 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
           </div> : <p className="rs-caption">这一天还没有阅读记录。</p>}
         </div>
 
-      </section>
+    </section>
 
-      <section className="rs-panel rs-calendar-note" aria-label="阅读说明" hidden={!visibleModules.rhythm || !showRhythm}>
+    <section className="rs-panel rs-calendar-note" aria-label="阅读说明" hidden={!visibleModules.rhythm || !showRhythm}>
         <div className="rs-row"><h2>阅读节奏</h2></div>
         <div className="rs-note-list">
           <div><span>连续阅读</span><strong>{streak(summaryStats.days, today)} 天</strong><small>距离最长 {summaryLongest} 天</small></div>
@@ -1111,12 +1119,11 @@ export function Stats({ books, goals, onOpenSettings, initialReportYear, onRepor
           <div><span>阅读字数</span><strong>{compactCount(summaryStats.all.chars)}</strong><small>按读完章节累计</small></div>
         </div>
         <p className="rs-caption">统计只包含正文阅读时间；切换工具、锁屏或后台时暂停计时。</p>
-      </section>
-    </div>
+    </section>
 
     <details className="rs-help">
-      <p>顶部的日、月、年、总控制下方所有统计模块：日只显示当天相关指标，月显示日历与月度分布，年显示趋势与热力图；不适用于当前时间范围的模块会自动隐藏。</p>
       <summary>统计说明</summary>
+      <p>顶部的日、月、年、总控制下方所有统计模块；日、月、年可用前后按钮切换周期，总不切换。日只显示当天相关指标，月显示日历与月度分布，年显示趋势与热力图；不适用于当前时间范围的模块会自动隐藏。</p>
       <p>只记录正文可见时长。切到后台、打开目录或工具时暂停；默认连续 2 分钟无操作后暂停，翻页、滚动或触摸正文会恢复。时长是估算值，多台设备同时阅读会分别累计。</p>
       <p>时长按已保存的阅读记录累加，移出书架后保留历史时长。每天或每本书累计满 1 分钟，才计入阅读天数或累计阅读书籍。今天未满 1 分钟时，连续阅读从昨天算起。</p>
       <p>阅读字数按读完章节累计，二刷期间允许同一章节再次累计；普通打开已读完书籍不重复累计字数。阅读速度使用有字数的合理速度会话加权计算，不要求满 1 分钟；超过 3000 字/分钟的快速翻页会话不参与速度计算。固定版式不计字数与速度。星期和时段按会话开始时间归属。</p>

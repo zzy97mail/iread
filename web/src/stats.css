@@ -50,7 +50,7 @@
 .reading-stats .rs-summary-head small { color: var(--rs-muted); font-size: 11px; }
 .reading-stats .rs-cards {
   display: grid;
-  gap: 14px 18px;
+  gap: 14px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .reading-stats .rs-card {
@@ -81,7 +81,7 @@
   border-radius: 22px;
   background: var(--rs-paper);
 }
-.reading-stats .rs-panel + .rs-panel { margin-top: 14px; }
+.reading-stats > .rs-panel + .rs-panel { margin-top: 14px; }
 .reading-stats .rs-panel h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
 .reading-stats .rs-panel h3 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--rs-muted); }
 .reading-stats .rs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -103,10 +103,6 @@
 .reading-stats .rs-link { padding: 0 8px; color: var(--rs-accent); }
 .reading-stats .rs-more { display: block; margin: 6px auto 0; }
 
-.reading-stats .rs-two-col,
-.reading-stats .rs-panels { display: grid; gap: 14px; margin-top: 14px; align-items: start; }
-.reading-stats .rs-two-col { grid-template-columns: 1fr; }
-.reading-stats .rs-panels { grid-template-columns: 1fr 1fr; }
 
 /* Bar charts */
 .reading-stats .rs-bars {
@@ -255,8 +251,6 @@
 .reading-stats .rs-book-progress.is-done { color: var(--rs-accent); }
 
 /* Calendar and notes */
-.reading-stats .rs-nav { margin-block: 12px; font-size: 14px; text-align: center; flex-wrap: nowrap; }
-.reading-stats .rs-nav button { flex: 0 0 38px; font-size: 22px; line-height: 1; }
 .reading-stats .rs-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; text-align: center; }
 .reading-stats .rs-calendar > span { padding-bottom: 6px; color: var(--rs-muted); font-size: 12px; }
 .reading-stats .rs-calendar button { min-height: 48px; padding: 4px 0; border-radius: 9px; background: var(--rs-soft); font-size: 14px; line-height: 1.3; }
@@ -282,14 +276,13 @@
 .reading-stats .report-actions button { min-height: 36px; padding: 0 12px; border: 1px solid var(--rs-border); border-radius: 999px; background: var(--rs-paper); font-size: 12px; }
 .reading-stats .rs-habit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 16px; }
 .reading-stats .rs-habits .rs-bars { height: 110px; }
-.reading-stats .rs-help { margin-top: 18px; padding: 16px 18px; border: 1px solid var(--rs-border); border-radius: 18px; color: var(--rs-muted); font-size: 12px; line-height: 1.7; }
+.reading-stats .rs-help { margin-top: 14px; padding: 16px 18px; border: 1px solid var(--rs-border); border-radius: 18px; color: var(--rs-muted); font-size: 12px; line-height: 1.7; }
 .reading-stats .rs-help summary { cursor: pointer; color: var(--rs-ink); font-size: 13px; }
 .reading-stats .rs-help p { margin: 8px 0 0; }
 
 /* Desktop and narrow adjustments */
 @container (min-width: 720px) {
   .reading-stats .rs-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .reading-stats .rs-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reading-stats .rs-book-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .reading-stats .report-cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
@@ -297,7 +290,6 @@
   .reading-stats .rs-mini-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reading-stats .rs-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reading-stats .rs-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .reading-stats .rs-panels { grid-template-columns: 1fr; }
 }
 @container (max-width: 340px) {
   .reading-stats .rs-book-grid { gap: 14px 8px; }
@@ -311,8 +303,7 @@
   .reading-stats .page-heading { align-items: flex-start; }
   .reading-stats .rs-summary { padding: 14px; border-radius: 20px; }
   .reading-stats .rs-panel { padding: 16px; border-radius: 20px; }
-  .reading-stats .rs-panels { grid-template-columns: 1fr; }
-  .reading-stats .rs-cards { gap: 14px 16px; }
+  .reading-stats .rs-cards { gap: 14px; }
   .reading-stats .rs-card strong { font-size: clamp(19px, 5.4cqi, 28px); }
 }
 
@@ -365,8 +356,6 @@
   color: var(--rs-ink);
 }
 .reading-stats [hidden] { display: none !important; }
-.reading-stats .rs-two-col.is-single,
-.reading-stats .rs-panels.is-single { grid-template-columns: 1fr; }
 
 /* Module visibility settings */
 .rs-config { padding-bottom: 4px; }
@@ -438,14 +427,16 @@
 .reading-stats .rs-calendar button[data-heat] { background: var(--rs-soft) !important; }
 .reading-stats .rs-calendar button:not(:disabled)[aria-pressed="true"] { background: var(--rs-paper) !important; }
 
-.reading-stats .rs-summary { margin-bottom: 20px; }
+.reading-stats .rs-summary { margin-bottom: 14px; }
 .reading-stats .rs-summary-head > div:first-child { display: flex; flex-direction: column; gap: 2px; }
 .reading-stats .rs-summary-head > div:first-child small { color: var(--rs-muted); font-size: 11px; }
-.reading-stats .rs-scope-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px 0 14px; }
+.reading-stats .rs-scope-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin: -8px 0 14px; }
 .reading-stats .rs-scope-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--rs-soft); }
 .reading-stats .rs-scope-tabs button { min-height: 30px; padding: 0 14px; border-radius: 999px; color: var(--rs-muted); font-size: 13px; }
 .reading-stats .rs-scope-tabs button[aria-pressed="true"] { background: var(--rs-paper); color: var(--rs-ink); font-weight: 650; box-shadow: var(--shadow-sm); }
-.reading-stats .rs-scope-label { color: var(--rs-muted); font-size: 12px; white-space: nowrap; }
+.reading-stats .rs-period-nav { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.reading-stats .rs-period-nav button { width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 999px; color: var(--rs-muted); font-size: 20px; line-height: 1; }
+.reading-stats .rs-scope-label { min-width: 116px; color: var(--rs-muted); font-size: 12px; text-align: center; white-space: nowrap; }
 
 
 /* Daily goal completion markers */
@@ -473,7 +464,7 @@
 
 @media (max-width: 760px) {
   .reading-stats .rs-scope-bar { margin: -4px 0 12px; }
-  .reading-stats .rs-scope-tabs { flex: 1; }
+  .reading-stats .rs-scope-tabs { flex: 1 1 100%; }
   .reading-stats .rs-scope-tabs button { flex: 1; min-height: 34px; }
-  .reading-stats .rs-scope-label { display: none; }
+  .reading-stats .rs-period-nav { flex: 1 1 100%; justify-content: center; margin-left: 0; }
 }
