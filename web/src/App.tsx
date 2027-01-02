@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, DragEvent, FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { RemoteRangeFile } from './lib/remoteFile';
 import { liveQuery } from 'dexie';
 import { addAnnotation, addBookmark, backfillBookInfo, cacheLocalSettings, clearAllLocalData, db, deleteAnnotation, deleteBookmark, deleteCollection, exitReread, finishReread, getChapterIndex, getProgress, getSettings, importBook, listCollections, listFonts, loadFontsAndCollections, mergeGuestIntoAccount, purgeBook, removeLocalBookFile, renameCollection, saveChapterIndex, saveProgress, saveSettings, selectAccountDatabase, selectGuestDatabase, setBookCollection, setBookStatus, startReread, updateAnnotation, updateBookMeta, addCollection } from './lib/db';
 import { useReadingClock } from './lib/useReadingClock';
 import { isPlausibleReadingSpeed } from './lib/readingSpeed';
 import { ApiError, bootAccount, deleteAccount, deleteBlob, fetchMe, getToken, listSessions, login, logout, register, revokeOtherSessions, revokeSession, setToken, rememberAccount, offlineAccount, type SessionInfo } from './lib/api';
-import { cancelUpload, dismissConflict, fetchBookFile, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
+import { cancelUpload, dismissConflict, fetchBookFile, fetchBookSource, fullResync, getSyncState, pendingChangeCount, pruneConflictRecords, resolveConflictKeepLocal, subscribeSync, startAutoSync, stopAutoSync, syncNow, type SyncConflict, type SyncState } from './lib/sync';
 import type { Annotation, Book, BookChapterIndex, Bookmark, Collection, FontEntry, PageChromeToken, PdfLocator, PdfRect, ReaderSettings, ShelfMixedItem, UserInfo } from './types';
 import { countChineseChars, decodeText, formatBytes, formatCount, SUPPORTED_FORMATS } from './lib/util';
 import { Admin, PasswordChange } from './Admin';
@@ -601,17 +602,7 @@ export default function App() {
     const rect = source?.getBoundingClientRect();
     const origin = rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : undefined;
     let target = book;
-    if (book.source === 'server') {
-      if (offline) { setToast('离线时无法打开云端书籍'); return; }
-      try {
-        if (!await fetchBookFile(book)) throw new Error('找不到书籍文件，请稍后重试');
-        await load();
-        target = await db.books.get(book.id) ?? book;
-      } catch (error) {
-        setToast(error instanceof Error ? error.message : '无法打开云端书籍');
-        return;
-      }
-    }
+    if (book.source === 'server' && offline) { setToast('离线时无法打开云端书籍'); return; }
     if (target.status === 'finished' && !target.rereading) {
       const choice = await chooseDialog({
         title: '这本书已经读完',
@@ -1370,6 +1361,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
   ];
   const renderBookCard = (book: Book) => {
     const remote = book.source === 'server';
+    const streamable = remote && (book.format === 'pdf' || book.format === 'epub');
     return <article className="book-card" key={book.id} data-format={book.format} data-book-id={book.id} data-source={book.source ?? 'local'}
       onPointerDown={event => beginLongPress(book, event)}
       onPointerMove={moveLongPress}
@@ -1392,7 +1384,7 @@ function Shelf({ books, bookInfoSource, onImport, onOpen, onReadingArchive, relo
         }
         setCardMenu(book);
       }}>
-      <button className="cover" aria-label={`${remote ? '下载' : '阅读'}《${displayTitle(book)}》`} disabled={remote && (offline || !!busy)} onClick={event => remote ? void download(book) : onOpen(book, event.currentTarget)}>
+      <button className="cover" aria-label={`${remote && !streamable ? '下载' : '阅读'}《${displayTitle(book)}》`} disabled={remote && (offline || !!busy)} onClick={event => remote && !streamable ? void download(book) : onOpen(book, event.currentTarget)}>
         {book.cover ? <img className="cover-image" src={book.cover} alt="" loading="lazy" decoding="async" /> : <><span>{displayTitle(book).slice(0, 1)}</span><small>{formatLabel[book.format] || book.format.toUpperCase()}</small></>}
       </button>
       <div className="book-meta"><h3 title={displayTitle(book)}>{displayTitle(book)}</h3>
@@ -2176,7 +2168,7 @@ type FoliateView = HTMLElement & SearchView & {
   lastLocation?: { location?: { current?: number; total?: number } };
   addAnnotation(mark: TextMark): Promise<unknown>;
   deleteAnnotation(mark: TextMark): Promise<unknown>;
-  open(file: File): Promise<void>;
+  open(file: File | RemoteRangeFile): Promise<void>;
   init(options: { lastLocation?: string; showTextStart: boolean }): Promise<void>;
   goTo(target: string | number): Promise<unknown>;
   goToFraction(fraction: number): Promise<unknown>;
@@ -2673,8 +2665,8 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
     };
     void (async () => {
       try {
-        const [blob, saved, annotations, bookmarks, cachedChapterIndex] = await Promise.all([
-          fetchBookFile(book), getProgress(book.id),
+        const [fileSource, saved, annotations, bookmarks, cachedChapterIndex] = await Promise.all([
+          fetchBookSource(book, signal), getProgress(book.id),
           db.annotations.where('bookId').equals(book.id).filter(x => !x.deleted).toArray(),
           db.bookmarks.where('bookId').equals(book.id).filter(x => !x.deleted).toArray(),
           getChapterIndex(book.id),
@@ -2685,7 +2677,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
         marks.current = annotations;
         setAnnotations(annotations);
         setBookmarks(bookmarks);
-        if (!blob) throw new Error('找不到书籍文件，请联网同步或重新导入');
+        if (!fileSource) throw new Error('找不到书籍文件，请联网同步或重新导入');
         if (book.format !== 'txt' && cachedIndex) {
           setChapterIndex(cachedIndex);
           chapterTracker.current.counts = new Map(cachedIndex.chapters.map(entry => [
@@ -2694,7 +2686,7 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           if (book.totalChars !== cachedIndex.totalChars) void updateBookMeta(book.id, { totalChars: cachedIndex.totalChars }).catch(() => undefined);
         }
         if (book.format === 'txt') {
-          const contents = decodeText(await blob.arrayBuffer());
+          const contents = decodeText(await fileSource.arrayBuffer());
           if (signal.aborted) return;
           const pre = document.createElement('pre');
           pre.className = 'txt-reader';
@@ -2826,7 +2818,9 @@ function Reader({ book, settings, fonts, onClose, anchor, onSettings, closing = 
           el.className = 'foliate-host';
           container.replaceChildren(el);
           // CBZ/FB2 detection also checks the file name; cloud downloads are Blobs.
-          await el.open(new File([blob], `${book.title}.${book.format}`, { type: blob.type }));
+          await el.open(fileSource instanceof Blob
+            ? new File([fileSource], `${book.title}.${book.format}`, { type: fileSource.type })
+            : fileSource);
           if (signal.aborted) { disposeView(el); return; }
           view.current = el;
           setToc(el.book.toc ?? []);

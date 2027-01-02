@@ -179,6 +179,28 @@ func (b *localBackend) Open(_ context.Context, key string) (io.ReadCloser, error
 	return os.Open(full)
 }
 
+// OpenRange returns only the requested local byte range. The file remains
+// open for the lifetime of the returned reader.
+func (b *localBackend) OpenRange(_ context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	full, err := b.path(key)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	return &rangeReadCloser{reader: io.NewSectionReader(f, offset, length), closer: f}, nil
+}
+
+type rangeReadCloser struct {
+	reader *io.SectionReader
+	closer io.Closer
+}
+
+func (r *rangeReadCloser) Read(p []byte) (int, error) { return r.reader.Read(p) }
+func (r *rangeReadCloser) Close() error               { return r.closer.Close() }
+
 func (b *localBackend) Delete(_ context.Context, key string) error {
 	full, err := b.path(key)
 	if err != nil {
@@ -251,6 +273,12 @@ func (b *webdavBackend) Open(ctx context.Context, key string) (io.ReadCloser, er
 	return b.client.ReadStream(b.key(key))
 }
 
+// OpenRange asks WebDAV for a byte range. gowebdav emulates the range when a
+// server ignores Range, so correctness is preserved even if efficiency differs.
+func (b *webdavBackend) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	return b.client.ReadStreamRange(b.key(key), offset, length)
+}
+
 func (b *webdavBackend) Delete(ctx context.Context, key string) error {
 	err := b.client.Remove(b.key(key))
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "not found") {
@@ -294,6 +322,19 @@ func (b *s3Backend) Put(ctx context.Context, key string, r io.Reader, size int64
 
 func (b *s3Backend) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	obj, err := b.client.GetObject(ctx, b.bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+// OpenRange requests only [offset, offset+length) from S3.
+func (b *s3Backend) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	opts := minio.GetObjectOptions{}
+	if err := opts.SetRange(offset, offset+length-1); err != nil {
+		return nil, err
+	}
+	obj, err := b.client.GetObject(ctx, b.bucket, key, opts)
 	if err != nil {
 		return nil, err
 	}

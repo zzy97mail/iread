@@ -657,6 +657,7 @@ function Storage({ revision }: { revision: number }) {
   if (!data) return null;
   const { config, stats, backends, jobs, activeId, backups, busy, restoring } = data;
   const jobRunning = jobs.some(job => job.state === 'running' || job.state === 'paused');
+  const readMetrics = (config.readMetrics ?? {}) as Record<string, number>;
   return <>
     {result && <p role="status" className="admin-notice">{result}</p>}
     <section className="admin-card">
@@ -670,6 +671,7 @@ function Storage({ revision }: { revision: number }) {
         <div className="admin-metric"><span>服务器备份占用</span><strong>{formatBytes(Number(config.backupBytes ?? 0))}</strong></div>
         <div className="admin-metric"><span>活跃上传</span><strong>{Number(config.uploadCount ?? 0)} 个会话</strong><small>预留 {formatBytes(Number(config.uploadReservedBytes ?? 0))} · 临时 {formatBytes(Number(config.uploadTempBytes ?? 0))}</small></div>
         <div className="admin-metric"><span>远端下载缓存</span><strong>{formatBytes(Number(config.cacheBytes ?? 0))}</strong><small>{Number(config.cacheLimitBytes ?? 0) > 0 ? `上限 ${formatBytes(Number(config.cacheLimitBytes))}` : '已禁用'}</small><button type="button" onClick={() => void clearServerCache()}>清理缓存</button></div>
+        <div className="admin-metric"><span>Range 读取</span><strong>{formatBytes(Number(readMetrics.rangeDirectBytes ?? 0))}</strong><small>直读 {Number(readMetrics.rangeDirectRequests ?? 0)} 次 · 整本 {Number(readMetrics.fullDownloads ?? 0)} 次 · 回退 {Number(readMetrics.rangeFallback ?? 0)} 次</small></div>
         <div className="admin-metric"><span>近 14 天上传</span><strong>{stats.uploads14d.reduce((sum, d) => sum + d.uploads, 0)} 次</strong></div>
       </div>
       <div className="admin-meta">

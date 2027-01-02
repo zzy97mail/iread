@@ -20,7 +20,7 @@ import (
 //go:embed webdist
 var embeddedWeb embed.FS
 
-const ireadAppVersion = "0.23.1"
+const ireadAppVersion = "0.24.0"
 
 type Server struct {
 	uploadLocks           [64]sync.Mutex
@@ -43,6 +43,7 @@ type Server struct {
 	restoreActive         atomic.Bool
 	webFS                 fs.FS
 	mux                   *http.ServeMux
+	readMetrics           storageReadMetrics
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

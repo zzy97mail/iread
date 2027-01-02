@@ -1,6 +1,7 @@
 import { db } from './db';
-import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, deleteUpload, type SyncChange } from './api';
+import { ApiError, getToken, pingServer, pull, pullSnapshot, push, uploadBlob, listBlobs, downloadBlob, deleteUpload, headBlob, type SyncChange } from './api';
 import { getDeviceId, nextHlc, seedHlc, sha256Hex } from './util';
+import { RemoteRangeFile, type BookFileSource } from './remoteFile';
 import type { Annotation, Book, Bookmark, Collection, FontEntry, Progress, ReadingSession, ReaderSettings } from '../types';
 import { SETTINGS_META_KEY, getSettings } from './db';
 
@@ -557,16 +558,47 @@ export async function syncNow(opts: { why?: string } = {}): Promise<SyncState> {
 }
 
 /** Download a server-side book file into local storage */
-export async function fetchBookFile(book: Book): Promise<Blob | null> {
+function sourceMime(format: string): string {
+  if (format === 'pdf') return 'application/pdf';
+  if (format === 'epub') return 'application/epub+zip';
+  return 'application/octet-stream';
+}
+
+/** Open a book without forcing a full download for remote PDF/EPUB. Other
+ * formats, small unsupported servers and explicit downloads keep the Blob path. */
+export async function fetchBookSource(book: Book, signal?: AbortSignal): Promise<BookFileSource | null> {
   const local = await db.files.get(book.id);
   if (local) return local.blob;
   if (!navigator.onLine) throw new Error('这本书尚未下载，请联网后再试');
   const id = book.blobId ?? (await listBlobs()).blobs.find(b => b.sha256 === book.sha256)?.id;
   if (!id) return null;
-  const blob = await downloadBlob(id);
+  if (book.format === 'pdf' || book.format === 'epub') {
+    try {
+      const info = await headBlob(id, signal);
+      if (info.acceptRanges && info.directRange && info.size > 0) {
+        if (!book.blobId) await db.books.update(book.id, { blobId: id });
+        return new RemoteRangeFile(id, info.size, `${book.title}.${book.format}`, sourceMime(book.format), { etag: info.etag, signal });
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) throw error;
+      // Older servers or a temporarily unavailable HEAD fall back to the
+      // existing full-download path, which verifies SHA before opening.
+    }
+  }
+  return fetchBookFile(book, signal);
+}
+
+export async function fetchBookFile(book: Book, signal?: AbortSignal): Promise<Blob | null> {
+  const local = await db.files.get(book.id);
+  if (local) return local.blob;
+  if (!navigator.onLine) throw new Error('这本书尚未下载，请联网后再试');
+  const id = book.blobId ?? (await listBlobs()).blobs.find(b => b.sha256 === book.sha256)?.id;
+  if (!id) return null;
+  const blob = await downloadBlob(id, signal);
   if (book.sha256 && await sha256Hex(await blob.arrayBuffer()) !== book.sha256) {
     throw new Error('文件校验不一致，未保存下载内容');
   }
+  if (signal?.aborted) throw new DOMException('下载已取消', 'AbortError');
   await db.files.put({ id: book.id, blob, name: book.title + '.' + book.format, addedAt: Date.now() });
   if (!book.blobId) await db.books.update(book.id, { blobId: id });
   return blob;

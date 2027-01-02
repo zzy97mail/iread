@@ -189,16 +189,35 @@ func (s *Server) cleanupStorageTemp() {
 // cachedBlobFile returns a file for serving Range requests. Remote blobs are
 // copied to the persistent cache (bounded by BlobCacheBytes); local blobs are
 // served directly by the caller. When caching is disabled a temp file is used.
+// cachedBlobIfPresent reports an existing complete cache entry without
+// downloading the object. Range reads use this before asking the backend for
+// only the requested bytes.
+func (s *Server) cachedBlobIfPresent(backendID string, uid int64, kind, sha string, size int64) (string, bool) {
+	if s.cfg.BlobCacheBytes <= 0 || size > s.cfg.BlobCacheBytes {
+		return "", false
+	}
+	cachePath := s.blobCachePath(backendID, uid, kind, sha)
+	info, err := os.Stat(cachePath)
+	if err != nil || info.Size() != size {
+		return "", false
+	}
+	now := time.Now()
+	_ = os.Chtimes(cachePath, now, now)
+	return cachePath, true
+}
+
 func (s *Server) cachedBlobFile(ctx context.Context, backend BlobBackend, backendID string, uid int64, kind, name, sha string, size int64, key string) (string, func(), error) {
 	cacheEnabled := s.cfg.BlobCacheBytes > 0 && size <= s.cfg.BlobCacheBytes
 	cachePath := s.blobCachePath(backendID, uid, kind, sha)
 	if cacheEnabled {
 		if info, err := os.Stat(cachePath); err == nil && info.Size() == size {
+			s.readMetrics.CacheHits.Add(1)
 			now := time.Now()
 			_ = os.Chtimes(cachePath, now, now)
 			return cachePath, func() {}, nil
 		}
 	}
+	s.readMetrics.CacheMisses.Add(1)
 	if err := os.MkdirAll(s.blobCacheTemp(), 0o700); err != nil {
 		return "", func() {}, err
 	}
@@ -226,6 +245,8 @@ func (s *Server) cachedBlobFile(ctx context.Context, backend BlobBackend, backen
 		cleanup()
 		return "", func() {}, errors.New("downloaded blob checksum mismatch")
 	}
+	s.readMetrics.FullDownloads.Add(1)
+	s.readMetrics.FullDownloadBytes.Add(n)
 	if !cacheEnabled {
 		return tmpPath, cleanup, nil
 	}

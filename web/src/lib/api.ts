@@ -461,14 +461,79 @@ export function deleteBlob(id: string) {
   return request<{ ok: boolean }>(`/blobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function downloadBlob(id: string): Promise<Blob> {
+export async function downloadBlob(id: string, signal?: AbortSignal): Promise<Blob> {
   const token = getToken();
   const res = await fetch(`/api/blobs/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
-    signal: AbortSignal.timeout(120000),
+    signal: mergeSignal(signal, 120000),
   });
   if (!res.ok) throw await parseError(res);
   return res.blob();
+}
+
+export class RangeUnsupportedError extends Error {
+  constructor() {
+    super('服务器不支持范围读取');
+    this.name = 'RangeUnsupportedError';
+  }
+}
+
+export interface BlobHeadInfo {
+  size: number;
+  acceptRanges: boolean;
+  directRange: boolean;
+  etag: string;
+}
+
+export async function headBlob(id: string, signal?: AbortSignal): Promise<BlobHeadInfo> {
+  const token = getToken();
+  const res = await fetch(`/api/blobs/${encodeURIComponent(id)}`, {
+    method: 'HEAD',
+    headers: { Authorization: `Bearer ${token}`, 'X-Device-Id': getDeviceId() },
+    signal: mergeSignal(signal, 30000),
+  });
+  if (!res.ok) throw await parseError(res);
+  return {
+    size: Number(res.headers.get('Content-Length') || 0),
+    acceptRanges: (res.headers.get('Accept-Ranges') || '').toLowerCase().includes('bytes'),
+    directRange: (res.headers.get('X-IRead-Range') || '').toLowerCase() === 'direct',
+    etag: res.headers.get('ETag') || '',
+  };
+}
+
+/** Read one inclusive byte range. A 200 response is rejected instead of
+ * accidentally treating the whole book as a small range. */
+export async function readBlobRange(
+  id: string, start: number, end: number, signal?: AbortSignal, etag?: string,
+): Promise<Uint8Array> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    'X-Device-Id': getDeviceId(),
+    Range: `bytes=${start}-${end}`,
+  };
+  if (etag) headers['If-Range'] = etag;
+  const res = await fetch(`/api/blobs/${encodeURIComponent(id)}`, {
+    headers,
+    signal: mergeSignal(signal, 30000),
+  });
+  if (res.status === 200) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new RangeUnsupportedError();
+  }
+  if (!res.ok) throw await parseError(res);
+  if (res.status !== 206) throw new ApiError(res.status, 'range_error', '服务器返回了非范围响应');
+  const contentRange = res.headers.get('Content-Range') || '';
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
+  if (!match || Number(match[1]) !== start || Number(match[2]) !== end) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ApiError(res.status, 'range_error', '服务器返回的范围与请求不一致');
+  }
+  const data = new Uint8Array(await res.arrayBuffer());
+  if (data.byteLength !== end - start + 1) {
+    throw new ApiError(res.status, 'range_error', '范围内容长度不一致');
+  }
+  return data;
 }
 
 export function fetchSettings() {

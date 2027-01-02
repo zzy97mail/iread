@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -277,10 +278,24 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
-	w.Header().Set("Content-Type", contentTypeFor(kind, name))
-	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, rangeCapable := blobBackend.(rangeBackend)
+	s.setBlobReadHeaders(w, meta, kind, name, rangeCapable)
+	if r.Header.Get("Range") != "" {
+		s.readMetrics.RangeRequests.Add(1)
+	}
+	if r.Method == http.MethodHead {
+		s.readMetrics.HeadRequests.Add(1)
+		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	if local, ok := blobBackend.(*localBackend); ok {
+		if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
+			if requested, parseErr := parseSingleRange(rangeHeader, meta.Size); parseErr == nil {
+				s.readMetrics.RangeDirectRequests.Add(1)
+				s.readMetrics.RangeDirectBytes.Add(requested.end - requested.start + 1)
+			}
+		}
 		f, err := os.Open(filepath.Join(local.dir, filepath.FromSlash(key)))
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, "storage_error", "读取存储后端失败")
@@ -289,6 +304,39 @@ func (s *Server) handleBlobByID(w http.ResponseWriter, r *http.Request) {
 		defer f.Close()
 		http.ServeContent(w, r, name, time.UnixMilli(meta.CreatedAt), f)
 		return
+	}
+	rangeHeader := r.Header.Get("Range")
+	if rangeHeader != "" && ifRangeMatches(r.Header.Get("If-Range"), meta.Sha256) {
+		if cachePath, ok := s.cachedBlobIfPresent(meta.BackendID, u.ID, kind, meta.Sha256, meta.Size); ok {
+			s.readMetrics.CacheHits.Add(1)
+			f, openErr := os.Open(cachePath)
+			if openErr != nil {
+				writeErr(w, http.StatusInternalServerError, "io_error", "读取缓存失败")
+				return
+			}
+			defer f.Close()
+			http.ServeContent(w, r, name, time.UnixMilli(meta.CreatedAt), f)
+			return
+		}
+		requested, parseErr := parseSingleRange(rangeHeader, meta.Size)
+		switch parseErr {
+		case nil:
+			if backend, ok := blobBackend.(rangeBackend); ok {
+				if s.serveRemoteRange(w, r, backend, key, meta, requested) {
+					return
+				}
+				s.readMetrics.RangeFallback.Add(1)
+			} else {
+				s.readMetrics.RangeFallbackUnsup.Add(1)
+				s.readMetrics.RangeFallback.Add(1)
+			}
+		case errMultiRange:
+			s.readMetrics.RangeFallbackMulti.Add(1)
+			s.readMetrics.RangeFallback.Add(1)
+		default:
+			writeRangeNotSatisfiable(w, meta.Size)
+			return
+		}
 	}
 	cachePath, cleanup, err := s.cachedBlobFile(r.Context(), blobBackend, meta.BackendID, u.ID, kind, name, meta.Sha256, meta.Size, key)
 	if err != nil {
@@ -355,8 +403,9 @@ func (s *Server) handleAdminStorage(w http.ResponseWriter, r *http.Request) {
 			"cacheBytes": cacheBytes, "cacheFiles": cacheFiles, "cacheLimitBytes": s.cfg.BlobCacheBytes,
 			"quotaTotal": quotaTotal, "logicalUsed": logicalUsed, "userFilesBytes": userFilesBytes, "backupBytes": backupBytes,
 			"uploadCount": uploadCount, "uploadReservedBytes": uploadReserved, "uploadTempBytes": uploadTempBytes,
-			"webdav": map[string]any{"url": cfg.WebDAVURL, "prefix": cfg.WebDAVPrefix, "user": cfg.WebDAVUser},
-			"s3":     map[string]any{"endpoint": cfg.S3Endpoint, "bucket": cfg.S3Bucket, "region": cfg.S3Region, "useSSL": cfg.S3UseSSL},
+			"readMetrics": s.readMetrics.snapshot(),
+			"webdav":      map[string]any{"url": cfg.WebDAVURL, "prefix": cfg.WebDAVPrefix, "user": cfg.WebDAVUser},
+			"s3":          map[string]any{"endpoint": cfg.S3Endpoint, "bucket": cfg.S3Bucket, "region": cfg.S3Region, "useSSL": cfg.S3UseSSL},
 		})
 		return
 	}
