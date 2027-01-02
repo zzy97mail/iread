@@ -45,11 +45,12 @@ try {
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(245, 245, 247)');
   await button(page, '我的').click();
   await button(page, '存储与缓存').click();
-  await page.getByRole('heading', { name: '存储与缓存' }).waitFor();
-  await page.getByLabel('新目录').waitFor();
-  await page.getByText('当前账号目录', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: '存储与缓存', exact: true }).waitFor();
   await page.getByText('存储配额', { exact: true }).waitFor();
+  await page.getByText('空间构成', { exact: true }).waitFor();
   await page.getByRole('button', { name: '导出账号数据' }).waitFor();
+  assert.equal(await page.getByLabel('新目录').count(), 0, 'non-admin storage page has no directory migration');
+  assert.equal(await page.getByText('当前账号目录', { exact: true }).count(), 0, 'non-admin storage page has no account path');
   await button(page, '返回我的').click();
   await button(page, '关于 iRead').click();
   const about = page.getByRole('dialog', { name: '关于 iRead' });
@@ -131,6 +132,7 @@ try {
   await page.getByRole('listitem').filter({ hasText: 'admin' }).first().waitFor();
   await button(page, '存储').click();
   await page.getByText('文件占用').waitFor();
+  await page.getByLabel('新目录').waitFor();
   await page.getByRole('heading', { name: '旧后端副本' }).waitFor();
   await page.getByRole('heading', { name: '在线备份' }).waitFor();
   await page.getByRole('button', { name: '检查完整性' }).waitFor();

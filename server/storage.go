@@ -20,29 +20,33 @@ func (s *Server) handleMyStorage(w http.ResponseWriter, r *http.Request) {
 		backendKind = row.Kind
 		backendName = row.Name
 	}
-	jobs, _ := s.store.activeStorageJobs()
-	var backupBytes int64
-	if backups, err := s.backupFiles(); err == nil {
-		for _, backup := range backups {
-			backupBytes += backup.Size
-		}
-	}
-	_, tempBytes, _ := dirStats(s.blobCacheTemp())
 	uploadCount, uploadReserved, uploadTempBytes := s.uploadStorageStats(u.ID)
+	blobUsage := map[string]int64{"book": 0, "font": 0}
+	rows, err := s.store.data.Query(`SELECT kind, COALESCE(SUM(size),0) FROM blobs WHERE user_id=? GROUP BY kind`, u.ID)
+	if err == nil {
+		for rows.Next() {
+			var kind string
+			var size int64
+			if rows.Scan(&kind, &size) == nil {
+				if kind == "book" || kind == "font" {
+					blobUsage[kind] = size
+				}
+			}
+		}
+		rows.Close()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"usersRoot":       s.files.Root(),
-		"userDir":         s.files.UserDir(u.ID),
 		"layout":          userFolderNames(),
 		"size":            s.files.Size(u.ID),
 		"folders":         s.files.FolderSizes(u.ID),
+		"blobUsage":       blobUsage,
 		"usedBytes":       s.store.userUsedBytes(u.ID),
 		"quotaBytes":      s.store.userQuotaBytes(u.ID),
 		"cacheBytes":      s.cacheSizeForUser(u.ID),
 		"cacheLimitBytes": s.cfg.BlobCacheBytes,
-		"backupBytes":     backupBytes, "tempBytes": tempBytes,
-		"uploadCount": uploadCount, "uploadReservedBytes": uploadReserved, "uploadTempBytes": uploadTempBytes,
+		"uploadCount":     uploadCount, "uploadReservedBytes": uploadReserved, "uploadTempBytes": uploadTempBytes,
 		"backend": backendKind, "backendName": backendName,
-		"jobs": jobs, "busy": s.storageWritesBlocked(),
+		"busy": s.storageWritesBlocked(),
 	})
 }
 

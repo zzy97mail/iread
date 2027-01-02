@@ -464,6 +464,8 @@ function Storage({ revision }: { revision: number }) {
   const uploadRef = useRef<HTMLInputElement>(null);
   const [checking, setChecking] = useState(false);
   const [integrity, setIntegrity] = useState<api.StorageIntegrityReport | null>(null);
+  const [usersRootTarget, setUsersRootTarget] = useState('');
+  const [usersRootBusy, setUsersRootBusy] = useState(false);
 
   const reload = useCallback(async (quiet = false) => {
     try {
@@ -596,6 +598,25 @@ function Storage({ revision }: { revision: number }) {
     } catch (err) { setResult(message(err)); }
   }
 
+  async function migrateUsersRoot() {
+    const target = usersRootTarget.trim();
+    if (!target || usersRootBusy) return;
+    if (!await confirmDialog({
+      title: '迁移用户数据目录',
+      message: `将把全部用户数据文件和账号数据复制到：\n${target}\n\n复制校验完成后会切换用户数据目录，旧目录保留供回退。目标目录必须为空。`,
+      confirmText: '开始迁移', danger: true,
+    })) return;
+    setUsersRootBusy(true);
+    setResult('');
+    try {
+      const res = await api.adminSetUsersRoot(target);
+      setResult(res.unchanged ? '用户数据目录未变化' : '用户数据目录迁移任务已开始');
+      setUsersRootTarget('');
+      await reload();
+    } catch (err) { setResult(message(err)); }
+    finally { setUsersRootBusy(false); }
+  }
+
   async function clearServerCache() {
     if (!await confirmDialog({ title: '清理服务器缓存', message: '删除所有远端书籍/字体下载缓存？不会删除存储后端中的数据；后续下载会重新缓存。', confirmText: '清理缓存' })) return;
     try {
@@ -695,6 +716,21 @@ function Storage({ revision }: { revision: number }) {
         <span>本地用户文件 <strong>{formatBytes(Number(config.userFilesBytes ?? 0))}</strong></span>
         <span>同步数据 <strong>{stats.items} 条 · 含 {stats.annotations} 条标注</strong></span>
       </div>
+    </section>
+    <section className="admin-card">
+      <div className="admin-card-head">
+        <div className="admin-card-title"><h2>用户数据目录</h2><small>全部账号的用户文件根目录；修改前请确认目标目录为空</small></div>
+      </div>
+      <div className="admin-storage-form">
+        <fieldset disabled={usersRootBusy}>
+          <label>当前生效路径<input readOnly value={String(config.usersRoot || '')} /></label>
+          <label>新目录<input aria-label="新目录" value={usersRootTarget} onChange={event => setUsersRootTarget(event.target.value)} placeholder={String(config.usersRoot || '/path/to/iread-users')} /></label>
+          <div className="admin-actions">
+            <button type="button" className="primary" disabled={usersRootBusy || busy || restoring || jobRunning || !usersRootTarget.trim()} onClick={() => void migrateUsersRoot()}>{usersRootBusy ? '提交中…' : '迁移用户数据目录'}</button>
+          </div>
+        </fieldset>
+      </div>
+      <p className="admin-card-note">迁移会复制、校验后再切换目录；旧目录保留，不能与当前目录或已有本地后端目录重叠。普通用户页面不再提供此操作。</p>
     </section>
     <section className="admin-card">
       <div className="admin-card-head">

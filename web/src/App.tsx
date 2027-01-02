@@ -734,7 +734,7 @@ export default function App() {
       </>}
       {page === 'storage' && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>
-        <StorageSettings isAdmin={!!user?.isAdmin} notify={setToast} />
+        <StorageSettings notify={setToast} username={user?.username} />
       </>}
       {page === 'admin' && user && user.isAdmin && !offline && <>
         <div className="subpage-wrap"><button type="button" className="subpage-back" onClick={() => goPage('me')}><Icon name="back" size={16} />返回我的</button></div>

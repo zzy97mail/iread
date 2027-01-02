@@ -775,23 +775,19 @@ export function adminDevices() {
 }
 
 export interface MyStorage {
-  usersRoot: string;
-  userDir: string;
   layout: string[];
   size: number;
   folders: Record<string, number>;
+  blobUsage: Record<string, number>;
   usedBytes: number;
   quotaBytes: number;
   cacheBytes: number;
   cacheLimitBytes: number;
-  backupBytes: number;
-  tempBytes: number;
   uploadCount?: number;
   uploadReservedBytes?: number;
   uploadTempBytes?: number;
   backend: string;
   backendName: string;
-  jobs: StorageJob[];
   busy: boolean;
 }
 export function myStorage() { return request<MyStorage>('/me/storage'); }
